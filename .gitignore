@@ -4,3 +4,7 @@ dist/
 *.zip
 *.log
 test-results/
+.env
+.env.*
+!.env.example
+*.tar.gz
