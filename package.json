@@ -7,7 +7,7 @@
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0",
-    "check": "node --check src/main.js && node --check src/world.js && node --check src/rendering.js && node --check src/game.js && node --check src/human.js && node --check src/progression.js",
+    "check": "node --check src/main.js && node --check src/world.js && node --check src/rendering.js && node --check src/game.js && node --check src/human.js && node --check src/arms.js && node --check src/face.js && node --check src/weapons.js && node --check src/progression.js",
     "test": "node --test test/*.test.js"
   },
   "dependencies": { "three": "^0.181.0" },

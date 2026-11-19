@@ -5,4 +5,4 @@
 - **Barlow Condensed** — SIL Open Font License 1.1. Copyright The Barlow Project Authors. https://github.com/google/fonts/tree/main/ofl/barlowcondensed
 - **Rajdhani** — SIL Open Font License 1.1. Copyright Indian Type Foundry. https://github.com/google/fonts/tree/main/ofl/rajdhani
 
-All characters, weapons, terrain, military props, icons, interface layouts, and procedural textures in this project are constructed by the application code. The unused Three.js Soldier reference model is not included in the deployed game.
+The operator uses a localized head scan, with source and license in `public/asset-credits.txt`. Weapon models, uniforms, terrain, props and interface art are constructed by the application code.

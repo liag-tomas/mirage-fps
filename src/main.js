@@ -1,5 +1,7 @@
 import './style.css';
-import { THREE, makeRenderer, makeSoldier, makeWeapon, disposeWeapon, mat, box, AudioEngine, damp } from './rendering.js';
+import { THREE, WORLD_FAR, makeRenderer, disposeWeapon, AudioEngine, damp } from './rendering.js';
+import { makeSoldier } from './human.js';
+import { makeWeapon } from './weapons.js';
 import { createWorld, LOCATIONS } from './world.js';
 import { Game, WEAPON_DATA } from './game.js';
 import { weaponLevel, missionRewards, purchaseWeapon } from './progression.js';
@@ -38,7 +40,7 @@ if(!WEAPON_DATA[profile.equipped]||!profile.owned.includes(profile.equipped))pro
 let settings={sound:true,sensitivity:1,fov:76,quality:'high',...readStorage('mirage-settings-v1',{})};
 const save=()=>{try{localStorage.setItem('mirage-profile-v1',JSON.stringify(profile));localStorage.setItem('mirage-settings-v1',JSON.stringify(settings));}catch{}};
 const level=id=>weaponLevel(profile.xp[id]||0);
-let currentTab='lobby',selectedWeapon=profile.equipped,storeFilter='all',modal=null,screen='menu',gameReady=false,game=null,lobbySoldier=null,world,renderer,lobbyCamera,inspectScene,inspectCamera,inspectWeapon;
+let currentTab='lobby',selectedWeapon=profile.equipped,storeFilter='all',modal=null,screen='menu',gameReady=false,game=null,lobbySoldier=null,world,renderer,lobbyCamera,inspectScene,inspectCamera,inspectMount,inspectWeapon;
 const audio=new AudioEngine();
 const MODS={
   muzzle:{name:'枪口',en:'MUZZLE',unlock:2,items:[['制退补偿器','降低垂直后坐力'],['战术消音器','降低枪声与暴露范围'],['精密抑制器','进一步提升射击稳定性']]},
@@ -86,7 +88,7 @@ function renderMenu(){
  if(currentTab==='prep')refreshInspect();
  if(currentTab==='lobby')bindChat();
 }
-function refreshInspect(){if(!inspectScene)return;if(inspectWeapon){inspectScene.remove(inspectWeapon);disposeWeapon(inspectWeapon);}inspectWeapon=makeWeapon(profile.equipped,profile.mods[profile.equipped]||{});inspectWeapon.position.y=.35;inspectWeapon.rotation.y=1.2;inspectWeapon.scale.setScalar(1.65);inspectScene.add(inspectWeapon);}
+function refreshInspect(){if(!inspectMount)return;if(inspectWeapon){inspectMount.remove(inspectWeapon);disposeWeapon(inspectWeapon);}inspectWeapon=makeWeapon(profile.equipped,profile.mods[profile.equipped]||{});inspectWeapon.scale.setScalar(1.74);inspectWeapon.position.copy(inspectWeapon.userData.center).multiplyScalar(-inspectWeapon.scale.x);inspectMount.rotation.y=inspectAngle;inspectMount.add(inspectWeapon);}
 let chatChannel;
 try{chatChannel=new BroadcastChannel('mirage-world-chat');chatChannel.onmessage=e=>addChat(e.data.name,e.data.text);}catch{}
 function addChat(name,text){const body=$('#chat-messages');if(!body)return;const row=document.createElement('p');const date=new Date();row.innerHTML=`<time>${date.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}</time><b>${escapeHTML(name)}</b><span>${escapeHTML(text)}</span>`;body.append(row);while(body.children.length>12)body.firstChild.remove();body.scrollTop=body.scrollHeight;}
@@ -196,11 +198,11 @@ document.addEventListener('click',e=>{
  if(a==='return-lobby'){game.stop();modal=null;currentTab='lobby';world.scene.fog.density=.012;renderMenu();}
 });
 document.addEventListener('keydown',e=>{if(e.code==='Escape'&&screen==='intro')endIntro();else if(e.code==='Escape'&&modal&&modal!=='pause')closeModal();});
-let dragging=false,lastDrag=0,inspectAngle=1.2;
+let dragging=false,lastDrag=0,inspectAngle=-1.17;
 document.addEventListener('mousedown',e=>{if(currentTab==='prep'&&screen==='menu'&&!modal&&e.clientX>innerWidth*.25&&e.clientX<innerWidth*.72&&e.clientY>190&&e.clientY<innerHeight-170){dragging=true;lastDrag=e.clientX;}});
 document.addEventListener('mousemove',e=>{if(dragging&&inspectWeapon){inspectAngle+=(e.clientX-lastDrag)*.008;lastDrag=e.clientX;}});document.addEventListener('mouseup',()=>dragging=false);
 
-let previous=performance.now(),globalTime=0,nextIdle=8,idleVariant=0;
+let previous=performance.now(),globalTime=0;
 function frame(now){
  requestAnimationFrame(frame);const dt=Math.min((now-previous)/1000,.05);previous=now;globalTime+=dt;
  if(!renderer||!world)return;
@@ -218,10 +220,10 @@ function frame(now){
   if(index!==cinematic.lastIndex){cinematic.lastIndex=index;$('#story-label').textContent=shot.label;$('#story-title').textContent=shot.title;$('#story-text').textContent=shot.text;$('#story-number').textContent=`0${index+1} / 05`;$('.cinematic-chapter').classList.remove('animate-in');void $('.cinematic-chapter').offsetWidth;$('.cinematic-chapter').classList.add('animate-in');}
   $('#story-progress').style.width=`${portion*100}%`;game?.enemies.forEach(e=>e.soldier.animate(dt,globalTime+e.phase,false));renderer.render(world.scene,lobbyCamera);recordFrame(shot);if(cinematic.time>=cinematic.length)endIntro();
  }else if(screen==='menu'&&currentTab==='prep'&&inspectScene){
-  inspectWeapon.rotation.y=damp(inspectWeapon.rotation.y,inspectAngle+Math.sin(globalTime*.3)*.05,10,dt);renderer.render(inspectScene,inspectCamera);
+  inspectMount.rotation.y=damp(inspectMount.rotation.y,inspectAngle+Math.sin(globalTime*.3)*.05,10,dt);renderer.render(inspectScene,inspectCamera);
  }else{
-  lobbyCamera.fov=34;lobbyCamera.position.set(2.1+Math.sin(globalTime*.15)*.07,1.58,39.15);lobbyCamera.lookAt(0,1.03,35);lobbyCamera.updateProjectionMatrix();
-  if(lobbySoldier){if(globalTime>nextIdle){idleVariant=Math.random()>.5?1:0;nextIdle=globalTime+8+Math.random()*7;}lobbySoldier.idleVariant=idleVariant;lobbySoldier.animate(dt,globalTime,false);}
+  lobbyCamera.fov=34;lobbyCamera.position.set(1.36+Math.sin(globalTime*.15)*.08,1.44,39.0);lobbyCamera.lookAt(0,1.02,35);lobbyCamera.updateProjectionMatrix();
+  if(lobbySoldier)lobbySoldier.animate(dt,globalTime);
   world.dust.rotation.y=globalTime*.006;renderer.render(world.scene,lobbyCamera);
  }
 }
@@ -231,12 +233,14 @@ async function init(){
  app.innerHTML=`<div class="boot-screen"><span class="boot-emblem">${emblem}</span><strong>MIRAGE</strong><p>正在建立 GPE 安全连接</p><div><i></i></div><small>LOADING TACTICAL ENVIRONMENT</small></div>`;
  try{
  renderer=makeRenderer($('#world'));if(settings.quality==='medium'){renderer.setPixelRatio(1);renderer.shadowMap.enabled=false;}
- world=createWorld({lobby:true});lobbyCamera=new THREE.PerspectiveCamera(34,innerWidth/innerHeight,.08,1300);
- inspectScene=new THREE.Scene();inspectScene.background=new THREE.Color('#151e19');inspectScene.add(new THREE.HemisphereLight('#dce7cd','#4e5642',3));
- const key=new THREE.DirectionalLight('#fff1d3',5);key.position.set(-2,4,3);inspectScene.add(key);const rim=new THREE.PointLight('#b4d1be',8);rim.position.set(2,2,-2);inspectScene.add(rim);
+ world=createWorld({lobby:true});lobbyCamera=new THREE.PerspectiveCamera(34,innerWidth/innerHeight,.08,WORLD_FAR);
+ inspectScene=new THREE.Scene();inspectMount=new THREE.Group();inspectMount.position.y=.34;inspectScene.add(inspectMount);
+ const back=document.createElement('canvas');back.width=back.height=512;const paint=back.getContext('2d');const gradient=paint.createRadialGradient(256,256,18,256,256,348);
+ gradient.addColorStop(0,'#2d4137');gradient.addColorStop(.58,'#1a2822');gradient.addColorStop(1,'#101813');paint.fillStyle=gradient;paint.fillRect(0,0,512,512);
+ inspectScene.background=new THREE.CanvasTexture(back);inspectScene.background.colorSpace=THREE.SRGBColorSpace;inspectScene.add(new THREE.HemisphereLight('#dce7cd','#4e5642',2.4));
+ const key=new THREE.DirectionalLight('#fff1d3',3.2);key.position.set(-2,4,3);inspectScene.add(key);const rim=new THREE.PointLight('#b4d1be',8);rim.position.set(2,2,-2);inspectScene.add(rim);
  const environmentScene=new RoomEnvironment(),pmrem=new THREE.PMREMGenerator(renderer),environment=pmrem.fromScene(environmentScene,.04).texture;world.scene.environment=environment;world.scene.environmentIntensity=.42;inspectScene.environment=environment;inspectScene.environmentIntensity=.8;environmentScene.dispose();pmrem.dispose();
  inspectCamera=new THREE.PerspectiveCamera(37,innerWidth/innerHeight,.05,100);inspectCamera.position.set(.1,1.15,3.4);inspectCamera.lookAt(0,.3,0);
- const floor=mat('#222d24',.75,.2);box(inspectScene,floor,0,-.18,0,8,.2,5,false);
  requestAnimationFrame(frame);
  lobbySoldier=await makeSoldier({weapon:profile.equipped,attachments:profile.mods[profile.equipped]||{}});lobbySoldier.root.position.set(0,0,35);lobbySoldier.root.rotation.y=.22;world.scene.add(lobbySoldier.root);
  const fill=new THREE.PointLight('#dbe6d2',16,9);fill.position.set(2,2.8,38);world.scene.add(fill);const edge=new THREE.PointLight('#f7c181',8,7);edge.position.set(-1,2.8,33.3);world.scene.add(edge);

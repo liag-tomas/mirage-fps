@@ -1,4 +1,6 @@
-import { THREE, clamp, damp, makeWeapon, makeSoldier, disposeWeapon } from './rendering.js';
+import { THREE, WORLD_FAR, clamp, damp, disposeWeapon } from './rendering.js';
+import { makeWeapon } from './weapons.js';
+import { createFirstPersonArms, makeSoldier } from './human.js';
 import { LOCATIONS, ENEMY_SPAWNS, terrainHeight, createCivilian } from './world.js';
 
 export const WEAPON_DATA = {
@@ -15,7 +17,8 @@ const setText = (id,v) => {const el=document.getElementById(id);if(el&&el.textCo
 export class Game {
   constructor(world, renderer, audio, callbacks) {
     this.world=world;this.scene=world.scene;this.renderer=renderer;this.audio=audio;this.callbacks=callbacks;
-    this.camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.045,1200);this.camera.rotation.order='YXZ';this.scene.add(this.camera);
+    this.camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.045,WORLD_FAR);this.camera.rotation.order='YXZ';this.scene.add(this.camera);
+    this.viewArms=new THREE.Group();this.viewArms.name='FPV Arms';this.camera.add(this.viewArms);this.viewRig=createFirstPersonArms(this.viewArms);
     this.dynamic=new THREE.Group();this.scene.add(this.dynamic);this.dynamic.visible=false;
     this.keys=new Set();this.enemies=[];this.civilians=[];this.effects=[];this.running=false;this.paused=true;this.active=false;
     this.onKeyDown=e=>this.keyDown(e);this.onKeyUp=e=>this.keys.delete(e.code);
@@ -34,14 +37,14 @@ export class Game {
       const [x,z]=ENEMY_SPAWNS[i];const root=soldier.root;root.position.set(x,0,z);root.rotation.y=i*.7;this.dynamic.add(root);
       this.enemies.push({soldier,root,spawn:new THREE.Vector3(x,0,z),hp:100,alive:true,alert:false,fireTimer:1+i*.18,phase:i*1.7,corpseTimer:0});
     });
-    this.avatar=await makeSoldier();this.dynamic.add(this.avatar.root);
+    this.avatar=await makeSoldier({combat:true});this.dynamic.add(this.avatar.root);
     for(let i=0;i<3;i++){const c=createCivilian(-28+i*2.1,-35+(i%2)*1.2,i);this.civilians.push(c);this.dynamic.add(c.root);}
     return this;
   }
   start(profile,settings) {
     this.profile=profile;this.settings=settings;this.primary=profile.equipped;this.attachments=profile.mods[this.primary]||{};
     this.player={position:new THREE.Vector3(0,0,48),velocity:new THREE.Vector3(),height:1.7,hp:100,grounded:true,vertical:0};
-    this.yaw=0;this.pitch=0;this.recoil=0;this.recoilSide=0;this.weaponKick=0;this.bob=0;this.stance='站立';this.ads=false;this.adsBlend=0;this.firing=false;
+    this.yaw=0;this.pitch=0;this.recoil=0;this.recoilSide=0;this.weaponKick=0;this.bob=0;this.viewStride=0;this.viewTurnX=0;this.viewTurnY=0;this.viewYaw=0;this.viewPitch=0;this.lastStep=0;this.stance='站立';this.ads=false;this.adsBlend=0;this.firing=false;this.triggerPressed=false;
     this.elapsed=0;this.shotTimer=0;this.reloadTimer=0;this.switchTimer=0;this.supplyTimer=0;this.lastDamage=-10;this.lastShot=-10;this.streak=0;this.lastKill=-10;this.score=0;
     this.stats={kills:0,headshots:0,shots:0,hits:0,hostages:0};this.bombPlanted=false;this.bombTimer=110;this.interactProgress=0;this.interaction=null;this.thirdPerson=false;
     this.ammo={};for(const id of[this.primary,'m1911'])this.ammo[id]={loaded:WEAPON_DATA[id].mag,reserve:WEAPON_DATA[id].reserve};
@@ -75,8 +78,11 @@ export class Game {
   equip(id,instant=false){
     if(id===this.weaponId&&this.weapon&&!instant)return;
     if(this.weapon){this.camera.remove(this.weapon);disposeWeapon(this.weapon);}
-    this.weaponId=id;this.data=WEAPON_DATA[id];this.weapon=makeWeapon(id,id===this.primary?this.attachments:{},true);this.camera.add(this.weapon);
-    this.weapon.position.set(.22,-.23,-.38);this.weapon.scale.setScalar(.82);
+    this.weaponId=id;this.data=WEAPON_DATA[id];this.weaponMods=id===this.primary?this.attachments:{};
+    this.weapon=makeWeapon(id,this.weaponMods);this.camera.add(this.weapon);
+    this.weapon.scale.setScalar(.79);
+    this.weapon.traverse(mesh=>{if(mesh.isMesh){mesh.castShadow=false;mesh.receiveShadow=false;}});
+    this.weapon.position.set(.18,-.181,-.533);this.viewRig.update(this.weapon);
     this.switchTimer=instant?0:.35;this.reloadTimer=0;this.ads=false;this.avatar?.setWeapon(id,id===this.primary?this.attachments:{});
     this.updateHUD();
   }
@@ -118,29 +124,47 @@ export class Game {
     const moving=p.velocity.length()>.3;
     this.bob+=dt*(moving?(quiet?6:10):1.5);
     if(moving&&p.grounded&&Math.floor(this.bob/Math.PI)!==this.lastStep){this.lastStep=Math.floor(this.bob/Math.PI);this.audio.step();}
-    this.adsBlend=damp(this.adsBlend,this.ads&&!this.reloadTimer&&!this.switchTimer?1:0,14,dt);
+    const sightActive=this.ads&&!this.reloadTimer&&!this.switchTimer;
+    this.adsBlend=damp(this.adsBlend,sightActive?1:0,14,dt);
     this.recoil=damp(this.recoil,0,11,dt);this.recoilSide=damp(this.recoilSide,0,13,dt);this.weaponKick=damp(this.weaponKick,0,18,dt);
-    this.camera.fov=damp(this.camera.fov,this.ads?(this.attachments.optic>1?40:52):this.settings.fov,12,dt);this.camera.updateProjectionMatrix();
-    const bobScale=(moving&&p.grounded?(quiet?.008:.019):.002)*(1-this.adsBlend*.8)*(1-(this.attachments.stock||0)*.08);
+    this.camera.fov=damp(this.camera.fov,sightActive?(this.weaponMods.optic>1||this.weaponId==='mk14'?40:52):this.settings.fov,12,dt);this.camera.updateProjectionMatrix();
+    this.viewStride=damp(this.viewStride,moving&&p.grounded?(quiet?.42:1):0,9,dt);
+    const bobScale=(.002+this.viewStride*.017)*(1-this.adsBlend*.8)*(1-(this.weaponMods.stock||0)*.08);
     this.camera.position.set(p.position.x,p.position.y+p.height+Math.sin(this.bob*2)*bobScale,p.position.z);
     this.camera.rotation.set(this.pitch+this.recoil,this.yaw+this.recoilSide,Math.sin(this.bob)*bobScale*.2,'YXZ');
     if(this.thirdPerson){
-      const eye=this.camera.position.clone(),back=new THREE.Vector3(0,1.5,3.8).applyAxisAngle(new THREE.Vector3(0,1,0),this.yaw);
+      const eye=this.camera.position.clone(),back=new THREE.Vector3(.62,1.03,3.34).applyAxisAngle(new THREE.Vector3(0,1,0),this.yaw);
       this.camera.position.add(back);this.camera.lookAt(eye.add(new THREE.Vector3(-Math.sin(this.yaw)*6,0,-Math.cos(this.yaw)*6)));
     }
-    this.avatar.root.visible=this.thirdPerson;this.avatar.root.position.copy(p.position);this.avatar.root.rotation.y=this.yaw+Math.PI;this.avatar.animate(dt,time,moving,crouch);
-    this.weapon.visible=!this.thirdPerson;
-    const a=this.adsBlend;
-    const sightHeight=this.weaponId==='m1911'?.164:this.attachments.optic?.087:.132;
-    this.weapon.position.set(damp(this.weapon.position.x,.22*(1-a),18,dt)+Math.sin(this.bob)*bobScale*.12,-.23+a*sightHeight+Math.sin(this.bob*2)*bobScale*.65,-.38+this.weaponKick*.9+a*.06);
-    this.weapon.rotation.set(this.weaponKick*.9+Math.sin(this.bob)*bobScale*.2,Math.sin(this.bob*.5)*bobScale*.5,-this.weaponKick*.25);
+    this.avatar.root.visible=this.thirdPerson;this.avatar.root.position.copy(p.position);this.avatar.root.rotation.y=this.yaw+Math.PI;
+    this.weapon.visible=this.viewArms.visible=!this.thirdPerson;
+    const aim=this.adsBlend>.997?1:this.adsBlend, hip=1-aim, isPistol=this.weapon.userData.sidearm;
+    const viewScale=this.weapon.scale.x, sightY=-this.weapon.userData.sightHeight*viewScale;
+    this.viewTurnX=damp(this.viewTurnX,clamp(this.yaw-this.viewYaw,-.08,.08),12,dt);
+    this.viewTurnY=damp(this.viewTurnY,clamp(this.pitch-this.viewPitch,-.08,.08),12,dt);
+    this.viewYaw=this.yaw;this.viewPitch=this.pitch;
+    this.weapon.position.set((isPistol?.16:.18)*hip+(Math.sin(this.bob)*bobScale*.46+this.viewTurnX*.24)*hip,
+      (isPistol?-.172:-.181)*hip+sightY*aim+Math.sin(this.bob*2)*bobScale*.40*hip,
+      (isPistol?-.479:-.533)+aim*.083+this.weaponKick*.58);
+    this.weapon.rotation.set(this.weaponKick*.68+(.055+this.viewTurnY*.6)*hip,
+      (.153+this.viewTurnX*.55+Math.sin(this.bob*.5)*bobScale)*hip,-(.045+this.weaponKick*.28)*hip,'YXZ');
+    let reloadTilt=0,reloadHand=0;
     if(this.reloadTimer>0){
-      this.reloadTimer-=dt;const phase=1-this.reloadTimer/this.reloadLength;this.weapon.rotation.z=-Math.sin(phase*Math.PI)*.65;this.weapon.rotation.x=-Math.sin(phase*Math.PI)*.45;this.weapon.position.y-=Math.sin(phase*Math.PI)*.14;
+      this.reloadTimer-=dt;const phase=clamp(1-this.reloadTimer/this.reloadLength,0,1);
+      reloadTilt=Math.sin(phase*Math.PI);
+      reloadHand=THREE.MathUtils.smoothstep(phase,.05,.26)*(1-THREE.MathUtils.smoothstep(phase,.67,.95));
+      this.weapon.rotation.z-=reloadTilt*.48;this.weapon.rotation.x-=reloadTilt*.33;this.weapon.position.y-=reloadTilt*.104;
       if(this.reloadTimer<=0){const ammo=this.ammo[this.weaponId],transfer=Math.min(this.data.mag-ammo.loaded,ammo.reserve);ammo.loaded+=transfer;ammo.reserve-=transfer;this.reloadTimer=0;this.audio.click();}
     }
-    if(this.switchTimer>0){this.weapon.position.y-=Math.sin(this.switchTimer/.35*Math.PI/2)*.4;}
+    if(this.switchTimer>0){const lower=Math.sin(this.switchTimer/.35*Math.PI/2);this.weapon.position.y-=lower*.26;this.weapon.rotation.x-=lower*.32;}
+    this.viewRig.update(this.weapon,undefined,{reload:reloadHand});
+    this.avatar.animate(dt,time,moving,crouch,{aim,pitch:this.pitch+this.recoil,kick:this.weaponKick,reload:reloadTilt});
     if(this.firing&&(this.data.automatic!==false||this.triggerPressed)&&this.shotTimer<=0&&!this.reloadTimer&&!this.switchTimer)this.shoot();
-    const flash=this.weapon.userData.flash;flash.visible=this.elapsed-this.lastShot<.045;flash.rotation.z=Math.random()*6;this.weapon.userData.flashLight.intensity=flash.visible?3:0;
+    const justFired=this.elapsed-this.lastShot<.045;
+    for(const gun of [this.weapon,this.avatar.gun]) if(gun){
+      const {flash,flashLight}=gun.userData;flash.visible=justFired;flash.rotation.z=Math.random()*6;
+      if(flashLight)flashLight.intensity=justFired&&gun.visible&&gun.parent.visible?(this.weaponMods.muzzle>=2?.35:3):0;
+    }
     this.updateEnemies(dt,time);
     this.updateInteraction(dt);
     if(this.bombPlanted){this.bombTimer-=dt;setText('bomb-timer',clockText(this.bombTimer));if(this.bombTimer<=0){this.finish(false,'未能在爆破前撤离');return;}}
@@ -182,7 +206,8 @@ export class Game {
       if(target.hp<=0)this.kill(target,headshot,closest);
     }else if(hitWorld)this.impact(impact,'#dfcba0',7);
     // A visible tracer is subtle and short lived; the hit itself uses a ray.
-    const muzzle=this.weapon.userData.muzzle.clone();this.weapon.localToWorld(muzzle);
+    const visibleGun=this.thirdPerson&&this.avatar.gun?this.avatar.gun:this.weapon;
+    const muzzle=visibleGun.userData.muzzle.clone();visibleGun.localToWorld(muzzle);
     const lineGeo=new THREE.BufferGeometry().setFromPoints([muzzle,impact]);const tracer=new THREE.Line(lineGeo,new THREE.LineBasicMaterial({color:'#e8cb81',transparent:true,opacity:.3}));this.scene.add(tracer);this.effects.push({mesh:tracer,life:.055,total:.055});
     const casing=new THREE.Mesh(new THREE.CylinderGeometry(.008,.008,.031,6),new THREE.MeshStandardMaterial({color:'#c9a763',metalness:.8,roughness:.35}));
     casing.position.copy(origin).add(new THREE.Vector3(.18,-.16,-.25).applyAxisAngle(new THREE.Vector3(0,1,0),this.yaw));this.scene.add(casing);
@@ -231,7 +256,7 @@ export class Game {
         const target=e.spawn.clone().add(new THREE.Vector3(Math.sin(time*.25+e.phase)*2,0,Math.cos(time*.25+e.phase)*2));
         const direction=target.sub(e.root.position);if(direction.length()>.15){direction.normalize();const nx=e.root.position.x+direction.x*dt*.65,nz=e.root.position.z+direction.z*dt*.65;if(!this.blocked(nx,nz,0,1.8)){e.root.position.set(nx,0,nz);walking=true;e.root.rotation.y=Math.atan2(direction.x,direction.z);}}
       }
-      e.soldier.animate(dt,time+e.phase,walking);if(e.flashTimer>0){e.flashTimer-=dt;e.soldier.gun.userData.flash.visible=e.flashTimer>0;}else e.soldier.gun.userData.flash.visible=false;
+      e.soldier.animate(dt,time+e.phase,walking,false,{aim:e.alert&&e.canSee?.8:0,kick:Math.max(0,e.flashTimer||0)*.7});if(e.flashTimer>0){e.flashTimer-=dt;e.soldier.gun.userData.flash.visible=e.flashTimer>0;}else e.soldier.gun.userData.flash.visible=false;
     }
   }
   damage(amount){
