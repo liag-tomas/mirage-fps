@@ -173,7 +173,7 @@ export function createArmRig(parent, {uniform,webbing,vest}, view=false, articul
   const direction=new THREE.Vector3(), pole=new THREE.Vector3(), handRotation=new THREE.Quaternion(), extra=new THREE.Vector3();
   const via=new THREE.Vector3(), contact=new THREE.Vector3(), contactRotation=new THREE.Quaternion();
   return {
-    update(gun,body,{radio=0,headMatrix=null,reload=0}={}) {
+    update(gun,body,{radio=0,headMatrix=null,reload=0,shouldered=false}={}) {
       gun.updateMatrix();
       for(const {side,upper,fore,bendCover,cuff,hand,openFingers} of arms) {
         const dominant=side===1;
@@ -194,7 +194,9 @@ export function createArmRig(parent, {uniform,webbing,vest}, view=false, articul
           }
           pole.set(side*.45,-1,.06);
         } else {
-          shoulder.set(-side*.215,1.427,dominant?-.004:.047-radio*.055).applyMatrix4(body.matrix);
+          shoulder.set(-side*.215,1.427,dominant?-.004:.047-radio*.055);
+          if(!dominant&&shouldered)shoulder.set(.200,1.431,.073);
+          shoulder.applyMatrix4(body.matrix);
           pole.set(-side*.35,-.92,.23);
           if(!dominant && radio>0 && headMatrix) {
             // First uncurl on the fore-end. Then travel up in front of the shoulder.
@@ -218,8 +220,13 @@ export function createArmRig(parent, {uniform,webbing,vest}, view=false, articul
         }
         wrist.copy(wristOffset).applyQuaternion(handRotation).add(palm);
         direction.subVectors(wrist,shoulder);
-        const distance=Math.max(.001,direction.length());
+        let distance=Math.max(.001,direction.length());
         direction.multiplyScalar(1/distance);
+        if(shouldered&&!dominant) {
+          const advance=clamp(distance-(upperLength+lowerLength-.006),0,.040);
+          shoulder.addScaledVector(direction,advance);
+          distance-=advance;
+        }
         const reach=clamp(distance,.05,upperLength+lowerLength-.002);
         const stretch=Math.max(1,distance/reach);
         const pivot=(upperLength**2-lowerLength**2+reach**2)/(2*reach);

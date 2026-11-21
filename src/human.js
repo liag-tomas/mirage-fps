@@ -141,7 +141,7 @@ export function createOperator({weapon='m4a1',enemy=false,combat=enemy,attachmen
         }
       }
       const shift=combat?0:Math.sin(idleTime*.72)*.025+scan*.027+radio*.017;
-      const drop=duck*.46, twist=combat?-.11+aim*.07:scan*.12+radio*.035;
+      const drop=duck*.46, twist=combat?-.47+aim*.035:scan*.12+radio*.035;
       torso.rotation.set(duck*.18+movement*.07,twist,Math.sin(strideTime)*movement*.021-shift*.55,'YXZ');
       torso.position.set(shift,breath-drop+Math.abs(Math.sin(strideTime))*movement*.014,-.92*Math.sin(torso.rotation.x)-duck*.082);
       torso.updateMatrix();
@@ -149,7 +149,9 @@ export function createOperator({weapon='m4a1',enemy=false,combat=enemy,attachmen
         headPivot.rotation.set(-THREE.MathUtils.clamp(pitch,-.65,.65)*.59+aim*.11,-twist*.8,aim*-.075);
         const raise=gun.userData.sidearm?.92:.22+aim*.78;
         gun.rotation.set(THREE.MathUtils.clamp(pitch,-.62,.62)-.16*(1-raise)+kick*.85,Math.PI+(1-raise)*.065, -.065*(1-raise),'YXZ');
-        support.set(gun.userData.sidearm?-.07:-.136+aim*.040,1.327+raise*.182,gun.userData.sidearm?.417:.121);
+        // The rear shoulder sits behind the forward shoulder. Keep the stock on
+        // that shoulder so the supporting arm can bend while holding the fore-end.
+        support.set(gun.userData.sidearm?-.055:-.133+aim*.026,1.338+raise*.165,gun.userData.sidearm?.40:.014);
         support.applyMatrix4(torso.matrix);
         if(gun.userData.sidearm)gun.position.copy(support);
         else gun.position.copy(support).sub(kneePoint.copy(gun.userData.stock).applyQuaternion(gun.quaternion));
@@ -177,7 +179,7 @@ export function createOperator({weapon='m4a1',enemy=false,combat=enemy,attachmen
       }
       headPivot.updateMatrix();
       headMatrix.multiplyMatrices(torso.matrix,headPivot.matrix).multiply(headGroup.matrix);
-      arms.update(gun,torso,{radio,headMatrix});
+      arms.update(gun,torso,{radio,headMatrix,shouldered:combat&&!gun.userData.sidearm});
     }
   };
   mergeMeshes(torso,false);

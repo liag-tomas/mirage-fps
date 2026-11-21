@@ -60,3 +60,17 @@ test('the lower M4 magazine silhouette curves toward the muzzle',()=>{
   assert.ok(toe.min.z<shoulder.min.z-.014&&toe.max.z<shoulder.max.z-.014);
   assert.ok(gun.userData.muzzle.z<toe.min.z);
 });
+
+test('the shouldered M4 stays within the support arm’s reach while standing, crouching, and aiming',()=>{
+  const actor=createOperator({combat:true}), root=actor.root;
+  const hand=root.getObjectByName('Left palm'), upper=root.getObjectByName('Left upper arm');
+  const lower=root.getObjectByName('Left forearm'), grip=new THREE.Vector3();
+  for(const crouch of [false,true])for(const aim of [0,1])for(const pitch of [-.62,0,.62]){
+    for(let frame=0;frame<64;frame++){
+      actor.animate(1/60,frame/60,false,crouch,{aim,pitch});
+      grip.copy(actor.gun.userData.leftGrip).applyMatrix4(actor.gun.matrix);
+      assert.ok(grip.distanceTo(hand.position)<.0001);
+      assert.ok(Math.abs(upper.scale.y-1)<.013 && Math.abs(lower.scale.y-1)<.013);
+    }
+  }
+});
