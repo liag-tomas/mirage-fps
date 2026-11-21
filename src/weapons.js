@@ -1,7 +1,10 @@
 import { THREE, mat, box, cylinder, mergeMeshes, textTexture } from './rendering.js';
 
-function profile(parent, material, width, points, bevel = .0025, offset = 0) {
+function profile(parent, material, width, points, bevel = .0025, offset = 0, openings = []) {
   const outline = new THREE.Shape(points.map(([z,y]) => new THREE.Vector2(z,y)));
+  for (const loop of openings) {
+    outline.holes.push(new THREE.Path(loop.map(([z,y]) => new THREE.Vector2(z,y))));
+  }
   const depth = Math.max(.001, width - bevel * 2);
   const geometry = new THREE.ExtrudeGeometry(outline, { depth, steps:1, bevelEnabled:bevel>0, bevelSize:bevel, bevelThickness:bevel, bevelSegments:2 });
   geometry.translate(0,0,-depth/2).rotateY(-Math.PI/2).translate(offset,0,0);
@@ -66,13 +69,8 @@ function magazine(parent, materials, z, top, length, width, curve) {
 function stock(parent, materials, rear, style, variant) {
   const {polymer,body,steel,grip} = materials;
   const end = rear-.006, base = rear-.174;
-  if(style==='m4a1') axial(parent,steel,.022,base-.008,.021,.137,16);
-  else bevelBox(parent,steel,0,.01,base-.012,.047,.046,.094,.004);
-  if(style==='m4a1' && variant!==2 && variant!==3) {
-    profile(parent,polymer,.055,[[base,.027],[end,.03],[end,-.01],[base+.018,-.017],[base,-.001]],.004);
-    profile(parent,body,.044,[[base+.014,-.019],[base+.04,-.024],[end-.012,-.089],[end-.015,-.104],[base+.012,-.046]],.003);
-    bevelBox(parent,polymer,0,-.054,end-.008,.064,.127,.022);
-  } else if(style==='vector' && variant < 2) {
+  bevelBox(parent,steel,0,.01,base-.012,.047,.046,.094,.004);
+  if(style==='vector' && variant < 2) {
     profile(parent,polymer,.046,[[base-.023,.02],[end,.032],[end,.006],[end-.061,-.002],[base-.026,-.022]],.004);
     profile(parent,body,.042,[[end-.014,.009],[end-.006,-.002],[end-.055,-.099],[end-.075,-.099]],.002);
     bevelBox(parent,polymer,0,-.039,end-.003,.05,.114,.02);
@@ -157,33 +155,216 @@ function foregrip(parent, materials, z, y, variant) {
   for(let strip=0;strip<5;strip++) box(parent,grip,0,y-.022-strip*.01,z+.027,.026,.004,.006);
 }
 
+// A lathed outline keeps the ribs round in first person and scalloped in profile.
+function turnedShell(parent, material, stations, y, flatten = 1) {
+  const points = stations.map(([z, radius]) => new THREE.Vector2(radius, z));
+  const mesh = new THREE.Mesh(new THREE.LatheGeometry(points, 32), material);
+  mesh.rotation.x = Math.PI / 2;
+  mesh.position.y = y;
+  mesh.scale.set(flatten, 1, 1);
+  parent.add(mesh);
+  return mesh;
+}
+
+function m4Magazine(parent, {body, steel, edge}) {
+  // Each row describes a side silhouette, from the magazine well down to the toe.
+  const rows = [
+    [-.057,-.087,.041], [-.099,-.087,.041], [-.132,-.090,.040],
+    [-.163,-.097,.040], [-.190,-.107,.040], [-.214,-.118,.039],
+  ];
+  const outline = rows.map(([y,z,w]) => [z-w,y]);
+  for (const [y,z,w] of rows.slice().reverse()) outline.push([z+w,y+.004]);
+  profile(parent, body, .040, outline, .0027);
+  profile(parent, steel, .045, [[-.161,-.212],[-.079,-.208],[-.076,-.215],[-.083,-.219],[-.163,-.222]], .0015);
+  for (const side of [-1,1]) {
+    for (const shift of [-.024,0,.024]) {
+      const ridge = rows.slice(1).map(([y,z]) => [z+shift,y+.004]);
+      const inset = ridge.map(([z,y]) => [z-.003,y]);
+      const lip = ridge.slice().reverse().map(([z,y]) => [z+.003,y]);
+      profile(parent, steel, .002, [...inset,...lip], .0008, side*.0205);
+    }
+    bevelBox(parent, edge, side*.021, -.102, -.087, .002, .002, .066, .0006);
+  }
+}
+
+function m4Sights(parent, {body, steel}, carryHandle) {
+  const height=.115, front=-.365;
+  // An open A-frame and a separate post keep the front sight readable through the rear aperture.
+  profile(parent, steel, .017,
+    [[front-.024,.020],[front-.017,.091],[front-.008,.105],[front+.004,.104],
+     [front+.039,.043],[front+.046,.027],[front+.036,.019]], .0018, 0,
+    [[[front-.010,.041],[front-.007,.085],[front+.020,.042]]]);
+  axial(parent, steel, .016, front+.004, .026, .055, 20);
+  box(parent, steel, 0,.105, front-.008,.0038,.019,.005);
+  for (const side of [-1,1]) {
+    profile(parent, body, .004, [[front-.018,.096],[front-.020,.116],[front-.017,.123],
+      [front+.001,.119],[front+.004,.097]], .001, side*.013);
+  }
+  if (!carryHandle) return height;
+
+  const handle=[[-.109,.048],[-.101,.063],[-.091,.081],[-.083,.099],
+    [-.071,.103],[.069,.105],[.083,.098],[.115,.097],[.127,.085],[.126,.050]];
+  const opening=[[-.081,.064],[-.074,.084],[-.066,.091],[.061,.094],
+    [.074,.087],[.076,.067],[.061,.063],[-.068,.061]];
+  profile(parent, body, .040, handle, .0028, 0, [opening]);
+  return height;
+}
+
+function m4RearAperture(parent, {steel, polymer, edge}) {
+  const z=.105, y=.115;
+  ring(parent, steel, y, z, .0125, .008, .003);
+  bevelBox(parent, polymer, 0,.098,z,.025,.010,.021,.001);
+  for (const side of [-1,1]) {
+    profile(parent, steel,.005,[[.078,.092],[.086,.119],[.097,.127],[.111,.127],
+      [.122,.119],[.126,.092]],.0015,side*.019);
+    fastener(parent, steel, side*.024,.095,.099,.008);
+    fastener(parent, polymer, side*.0255,.095,.099,.0058);
+    for(let j=0;j<8;j++){
+      const a=j*Math.PI/4;
+      const ridge=box(parent,steel,side*.026,.095+Math.cos(a)*.0068,.099+Math.sin(a)*.0068,.003,.0023,.002);
+      ridge.rotation.x=a;
+    }
+    for (const at of [-.073,.065]) fastener(parent, polymer,side*.023,.057,at,.007);
+  }
+}
+
+function m4Stock(parent, {body, steel, polymer, grip}, end, variant) {
+  axial(parent, steel, .016, .184, .0185, .130, 24);
+  turnedShell(parent, body, [[.136,.019],[.139,.024],[.149,.024],[.152,.020]],.016);
+  if (variant >= 2) {
+    stock(parent, {body,steel,polymer,grip}, end, 'adjustable', variant);
+    return;
+  }
+  const start=.194;
+  turnedShell(parent, polymer, [[start,.016],[start+.006,.023],[end-.025,.024],[end-.010,.023]], .017, 1.04);
+  const shape=[[start,-.002],[start+.044,.009],[end-.008,.025],[end+.002,.017],
+    [end-.005,-.084],[end-.014,-.090],[end-.056,-.066],[start+.033,-.037],[start+.008,-.031]];
+  const opening=[[start+.081,-.027],[end-.024,-.026],[end-.025,-.051],[end-.037,-.048]];
+  profile(parent, polymer, .048, shape, .0026, 0, [opening]);
+  for(const side of [-1,1]){
+    profile(parent,polymer,.007,[[start+.008,.013],[end-.015,.019],[end-.012,-.005],
+      [end-.030,-.014],[start+.027,-.013],[start+.010,-.008]],.002,side*.021);
+    profile(parent,body,.003,[[end-.030,-.025],[end-.024,-.024],[end-.014,-.070],[end-.019,-.069]],.001,side*.025);
+    bevelBox(parent,grip,side*.026,-.048,end-.010,.003,.020,.004,.0007);
+  }
+  profile(parent, body, .030, [[.198,-.018],[.242,-.018],[.263,-.030],[.254,-.038],[.216,-.032],[.201,-.026]], .002);
+  bevelBox(parent,grip,0,-.033,end,.057,.122,.012,.004);
+  for (let i=0;i<8;i++) box(parent,polymer,0,-.084+i*.014,end+.006,.051,.003,.003);
+  for (const side of [-1,1]) {
+    fastener(parent,steel,side*.025,-.027,end-.032,.005);
+    bevelBox(parent,body,side*.025,-.048,end-.018,.003,.029,.006,.001);
+  }
+  if (variant===1) bevelBox(parent, grip, 0,.035,.270,.057,.014,.125,.003);
+}
+
+function m4Grip(parent, {polymer, grip, body, steel}, z) {
+  profile(parent,polymer,.034,[[z-.011,-.041],[z+.029,-.049],[z+.039,-.071],
+    [z+.033,-.083],[z+.070,-.160],[z+.063,-.170],[z+.023,-.177],
+    [z-.007,-.116],[z-.016,-.110],[z-.019,-.103],[z-.013,-.096],[z-.025,-.073]],.0035);
+  for(const side of [-1,1]){
+    profile(parent,grip,.002,[[z-.006,-.084],[z+.024,-.083],[z+.055,-.152],
+      [z+.027,-.158],[z+.002,-.107]],.001,side*.0175);
+    for(let i=0;i<9;i++){
+      const mark=box(parent,polymer,side*.019,-.093-i*.006,z+.008+i*.0028,.002,.0015,.023);
+      mark.rotation.x=-.26;
+    }
+  }
+  profile(parent,body,.010,[[-.047,-.059],[-.041,-.060],[-.037,-.084],[-.028,-.093],
+    [.023,-.090],[.040,-.072],[.043,-.080],[.025,-.097],[-.031,-.100],[-.044,-.088]],.0015);
+  profile(parent,steel,.008,[[.014,-.039],[.021,-.039],[.012,-.060],[.012,-.074],
+    [.018,-.079],[.010,-.078],[.005,-.071],[.005,-.059]],.001);
+}
+
+function receiverStamp(parent) {
+  const canvas=document.createElement('canvas');
+  canvas.width=256;canvas.height=96;
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='#acafb0';ctx.font='bold 32px sans-serif';
+  ctx.fillText('GPE   M4A1',6,40);
+  ctx.fillStyle='#878c8d';ctx.font='20px monospace';ctx.fillText('GPE / 0417',8,71);
+  const map=new THREE.CanvasTexture(canvas);map.colorSpace=THREE.SRGBColorSpace;map.anisotropy=4;
+  const ink=new THREE.MeshStandardMaterial({map,transparent:true,depthWrite:false,roughness:.78,opacity:.68});
+  const stamp=new THREE.Mesh(new THREE.PlaneGeometry(.062,.023),ink);
+  stamp.rotation.y=-Math.PI/2;stamp.position.set(-.0282,-.047,-.083);parent.add(stamp);
+}
+
+let surfaceFinish;
+function brushedFinish() {
+  if(surfaceFinish)return surfaceFinish;
+  const n=128, bytes=new Uint8Array(n*n*4);
+  let seed=1407;
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+    seed=(Math.imul(1664525,seed)+1013904223)>>>0;
+    const shade=198+(seed>>>27)+7*Math.sin(y*1.8)+4*Math.sin(x*.12+y*.8);
+    const i=(y*n+x)*4;
+    bytes[i]=bytes[i+1]=bytes[i+2]=shade;bytes[i+3]=255;
+  }
+  surfaceFinish=new THREE.DataTexture(bytes,n,n);
+  surfaceFinish.wrapS=surfaceFinish.wrapT=THREE.RepeatWrapping;
+  surfaceFinish.repeat.set(4,4);surfaceFinish.magFilter=THREE.LinearFilter;
+  surfaceFinish.generateMipmaps=true;surfaceFinish.minFilter=THREE.LinearMipmapLinearFilter;
+  surfaceFinish.needsUpdate=true;
+  return surfaceFinish;
+}
+
 function m4Model(parent, materials) {
   const {body,polymer,steel,edge} = materials;
-  profile(parent,body,.060,[[-.126,.044],[.131,.044],[.152,.027],[.149,-.018],[-.110,-.023],[-.133,-.006]],.004);
-  profile(parent,steel,.059,[[-.135,-.023],[.151,-.023],[.139,-.064],[.072,-.073],[.023,-.058],[-.035,-.057],[-.044,-.097],[-.128,-.098]],.003);
-  profile(parent,body,.069,[[-.131,-.049],[-.041,-.047],[-.043,-.091],[-.134,-.095]],.0025);
-  axial(parent,steel,.017,-.154,.035,.034,16);
-  axial(parent,polymer,.012,-.270,.038,.219,12);
-  for(const side of [-1,1]) {
-    bevelBox(parent,body,side*.035,.006,-.272,.018,.037,.216,.0025);
-    for(let cut=0;cut<8;cut++) {
-      bevelBox(parent,polymer,side*.045,.004,-.359+cut*.024,.003,.013,.014,.0012);
-      box(parent,steel,side*.046,.023,-.355+cut*.024,.005,.007,.012);
-    }
-    fastener(parent,edge,side*.033,-.035,.103,.005);
-    fastener(parent,edge,side*.037,-.043,-.095,.005);
+  const finish=brushedFinish();
+  for(const material of [body,polymer,steel]){
+    material.roughnessMap=finish;material.bumpMap=finish;
+    material.bumpScale=material===polymer?.00048:.00023;
   }
-  bevelBox(parent,polymer,.032,.022,-.036,.005,.029,.136,.002);
-  bevelBox(parent,steel,.036,.019,-.043,.006,.020,.113,.002);
-  box(parent,edge,.04,.025,-.025,.004,.008,.025);
-  bevelBox(parent,body,.041,.003,.075,.020,.025,.061,.003);
-  bevelBox(parent,polymer,0,.035,-.273,.075,.018,.215,.002);
-  rail(parent,steel,-.378,.134);
-  axial(parent,steel,.018,-.425,.014,.144,14,.011);
-  axial(parent,body,.018,-.533,.011,.074,14);
-  axial(parent,steel,.018,-.376,.022,.036,16);
-  magazine(parent,materials,-.084,-.079,.142,.053,.033);
-  return { rear:.119, front:-.378, nose:-.569, stockAt:.329, gripAt:.097, supportAt:-.265, supportY:-.017, railY:.061 };
+  // Curved receiver crown over a forged lower, with the open area above the trigger guard.
+  turnedShell(parent, body, [[-.126,.020],[-.121,.026],[.117,.026],[.135,.024],[.145,.018]], .017);
+  profile(parent,body,.052,[[-.125,.021],[.134,.021],[.140,.009],[.119,-.016],[-.115,-.018],[-.128,-.005]],.0035);
+  profile(parent,body,.049,[[-.130,-.011],[.127,-.011],[.134,-.020],[.111,-.032],
+    [.090,-.055],[.066,-.061],[.044,-.052],[.026,-.038],[-.033,-.039],
+    [-.041,-.068],[-.124,-.074],[-.135,-.060]],.003);
+  profile(parent,body,.055,[[-.129,-.031],[-.036,-.033],[-.041,-.073],[-.130,-.078],[-.134,-.066]],.0025);
+  rail(parent,steel,-.117,.131,.042,.036);
+  bevelBox(parent,steel,0,.042,.130,.067,.009,.018,.0015);
+  bevelBox(parent,polymer,.026,.012,-.038,.004,.021,.111,.0015);
+  bevelBox(parent,steel,.030,.010,-.039,.003,.015,.100,.001);
+  bevelBox(parent,edge,.030,.000,-.039,.003,.003,.104,.0008);
+  profile(parent,body,.013,[[.023,.022],[.041,.027],[.053,.001],[.035,-.006]],.0015,.029);
+  const assist=cylinder(parent,body,.032,.006,.080,.011,.043,14);
+  assist.rotation.set(1.21,0,-.43);
+  for(const side of [-1,1]) {
+    fastener(parent,steel,side*.027,-.012,-.115,.004);
+    fastener(parent,steel,side*.027,-.015,.100,.0045);
+    fastener(parent,edge,side*.026,-.031,.066,.0038);
+  }
+  bevelBox(parent,steel,-.028,-.017,-.046,.004,.008,.044,.001);
+  bevelBox(parent,body,-.030,-.002,-.022,.006,.020,.012,.0015);
+  profile(parent,body,.007,[[-.110,-.012],[-.101,-.023],[-.066,-.024],[-.048,-.017],
+    [-.038,-.013],[-.048,-.009],[-.077,-.013]],.0018,-.026);
+  bevelBox(parent,steel,-.031,-.022,.014,.006,.010,.023,.0015);
+  for (let i=0;i<4;i++)box(parent,polymer,-.035,-.023,.006+i*.004,.002,.006,.0014);
+  fastener(parent,steel,-.029,-.029,.062,.0082);
+  profile(parent,steel,.005,[[.059,-.030],[.073,-.028],[.085,-.036],[.081,-.041],[.061,-.035]],.001,-.027);
+  receiverStamp(parent);
+
+  // Twin moulded shells, separated by a fine seam and two retaining collars.
+  const stations=[[-.346,.025],[-.343,.028]];
+  for(let rib=0;rib<14;rib++){
+    const z=-.341+rib*.0142, radius=.026+rib*.0007;
+    stations.push([z,radius],[z+.0024,radius+.0028],[z+.0067,radius+.0028],[z+.0096,radius+.0004]);
+  }
+  stations.push([-.142,.035],[-.137,.030]);
+  turnedShell(parent,polymer,stations,.016,.94);
+  for(const side of [-1,1]) {
+    profile(parent,polymer,.003,[[-.344,.016],[-.139,.014],[-.139,.018],[-.344,.018]],.0006,side*.028);
+  }
+  for(let vent=0;vent<7;vent++){
+    const z=-.324+vent*.026, surface=.046+vent*.0014;
+    bevelBox(parent,materials.grip,0,surface,z,.013,.002,.014,.0006);
+  }
+  turnedShell(parent,steel,[[-.367,.019],[-.350,.020],[-.347,.031],[-.342,.031],[-.341,.025]],.016);
+  turnedShell(parent,body,[[-.143,.035],[-.137,.039],[-.126,.038],[-.117,.032],[-.115,.026]],.016);
+  turnedShell(parent,steel,[[-.542,.010],[-.537,.011],[-.514,.011],[-.510,.013],
+    [-.440,.013],[-.438,.010],[-.414,.010],[-.410,.013],[-.356,.013],[-.352,.018]],.018);
+  m4Magazine(parent,materials);
+  return {rear:.105,front:-.365,nose:-.542,stockAt:.351,gripAt:.056,supportAt:-.227,supportY:-.027,railY:.044};
 }
 
 function scarModel(parent, materials) {
@@ -259,38 +440,73 @@ function sidearmModel(parent, materials) {
 
 const rifleModels = { m4a1:m4Model,scar:scarModel,vector:vectorModel,mk14:marksmanModel };
 
-export function makeWeapon(id = 'm4a1', attachments = {}) {
+function buildWeaponModel(id, attachments) {
   const gun = new THREE.Group();
-  gun.name = id;
   const materials = {
-    body:mat(id==='scar'?'#8e7951':id==='mk14'?'#686d62':'#484e4a',.48,.63),
-    steel:mat('#4f5752',.38,.78),
-    edge:mat('#848779',.34,.6),
-    polymer:mat('#242b26',.81,.13),
-    grip:mat('#151a16',.94),
+    body:mat(id==='scar'?'#8e7951':id==='mk14'?'#686d62':id==='m4a1'?'#343a3e':'#484e4a',.54,.58),
+    steel:mat('#373e45',.40,.70),
+    edge:mat('#787d82',.42,.60),
+    polymer:mat('#24272a',.79,.10),
+    grip:mat('#171b1e',.92),
   };
   let sockets;
   if(id==='m1911') sockets=sidearmModel(gun,materials);
   else {
     const parts = (rifleModels[id] || m4Model)(gun,materials);
     const {rear,front,nose,stockAt,gripAt,supportAt,supportY,railY} = parts;
-    const sight = attachments.optic || id==='mk14' ? optic(gun,materials,rear,railY,attachments.optic,id==='mk14') : railY+.058;
-    if(!attachments.optic && id!=='mk14') ironSights(gun,materials,rear,front,railY,sight);
-    pistolGrip(gun,materials,gripAt);
-    stock(gun,materials,stockAt,id,attachments.stock||0);
+    let sight;
+    if (id==='m4a1') {
+      sight=m4Sights(gun,materials,!attachments.optic);
+      if(attachments.optic) {
+        bevelBox(gun,materials.steel,0,railY+.014,rear-.075,.035,.027,.081);
+        sight=optic(gun,materials,rear,railY+.027,attachments.optic,false);
+      } else m4RearAperture(gun,materials);
+      m4Grip(gun,materials,gripAt);
+      m4Stock(gun,materials,stockAt,attachments.stock||0);
+    } else {
+      sight=railY+.058;
+      if(attachments.optic||id==='mk14') sight=optic(gun,materials,rear,railY,attachments.optic,id==='mk14');
+      else ironSights(gun,materials,rear,front,railY,sight);
+      pistolGrip(gun,materials,gripAt);
+      stock(gun,materials,stockAt,id,attachments.stock||0);
+    }
     const gripMode = attachments.grip||0;
     if(gripMode) foregrip(gun,materials,supportAt,supportY-.012,gripMode);
     sockets = {
       sight, muzzle:muzzle(gun,materials,nose,attachments.muzzle||0), stock:[0,-.032,stockAt+.007],
-      right:[.031,-.122,gripAt+.009],left:[-.045,gripMode?supportY-.051:supportY,supportAt],
+      right:id==='m4a1'?[.022,-.106,gripAt+.052]:[.031,-.122,gripAt+.009],
+      left:gripMode?[-.026,supportY-.061,supportAt]:[-.015,supportY-.006,supportAt],
     };
   }
   const nameplate = new THREE.Mesh(new THREE.PlaneGeometry(id==='m1911'?.048:.064,.011),new THREE.MeshBasicMaterial({map:textTexture(id==='mk14'?'MK14 / EBR':id.toUpperCase(),'#969c8d','#424844',256,48)}));
-  nameplate.position.set(id==='m1911'?.023:id==='scar'?.038:.033,id==='m1911'?.036:-.034,id==='m1911'?-.047:.022);
+  nameplate.position.set(id==='m1911'?.023:id==='scar'?.038:id==='m4a1'?.0255:.033,id==='m1911'?.036:-.028,id==='m1911'?-.047:.058);
   nameplate.rotation.y=Math.PI/2;
   gun.add(nameplate);
   mergeMeshes(gun);
   const center = new THREE.Box3().setFromObject(gun).getCenter(new THREE.Vector3());
+  return { model:gun, center, sockets };
+}
+
+const factoryModels = new Map();
+
+export function weaponAppearanceKey(id,mods={}) {
+  return [id,mods.muzzle||0,mods.optic||0,mods.grip||0,mods.stock||0].join('/');
+}
+
+export function makeWeapon(id='m4a1', attachments={}) {
+  const factory = !attachments.optic && !attachments.muzzle && !attachments.grip && !attachments.stock;
+  let art = factory && factoryModels.get(id);
+  if (!art) {
+    art=buildWeaponModel(id,attachments);
+    if (factory) {
+      art.model.traverse(mesh=>{if(mesh.isMesh)mesh.userData.sharedWeaponArt=true;});
+      factoryModels.set(id,art);
+    }
+  }
+  const {center,sockets}=art;
+  const gun=new THREE.Group();
+  gun.name=id;
+  gun.add(factory?art.model.clone():art.model);
   const tip = new THREE.Vector3(...sockets.muzzle);
   const flash = new THREE.Mesh(new THREE.ConeGeometry(.043,.13,5),new THREE.MeshBasicMaterial({color:'#fff1a0',transparent:true,opacity:.88,depthWrite:false}));
   flash.rotation.x=-Math.PI/2;

@@ -24,7 +24,9 @@ export function loadOperatorHead() {
         for(let i=0;i<positions.count;i++) {
           const taper=THREE.MathUtils.smoothstep(positions.getY(i),1.555,1.608);
           positions.setX(i,positions.getX(i)*(.76+.24*taper));
-          positions.setZ(i,THREE.MathUtils.lerp(-.022,positions.getZ(i),.69+.31*taper));
+          const y=positions.getY(i),z=positions.getZ(i);
+          const covered=THREE.MathUtils.smoothstep(y,1.646,1.678)*(1-THREE.MathUtils.smoothstep(y,1.702,1.732));
+          positions.setZ(i,THREE.MathUtils.lerp(-.022,z,.69+.31*taper)-.012*covered*THREE.MathUtils.smoothstep(z,.062,.103));
         }
         positions.needsUpdate=true;
         albedo.colorSpace=THREE.SRGBColorSpace;

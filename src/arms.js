@@ -1,8 +1,9 @@
 import { THREE, mat, box, cylinder, mergeMeshes, clamp } from './rendering.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 const down = new THREE.Vector3(0,-1,0);
 
-export function shape(rings,segments=16,folds=0) {
+export function shape(rings,segments=16,folds=0,closed=false) {
   const positions=[],uvs=[],indices=[];
   for(let row=0;row<rings.length;row++) {
     const [height,width,depth,offset=0]=rings[row];
@@ -18,6 +19,15 @@ export function shape(rings,segments=16,folds=0) {
     const index=row*(segments+1)+side;
     if(ascending)indices.push(index,index+segments+2,index+1,index,index+segments+1,index+segments+2);
     else indices.push(index,index+1,index+segments+2,index,index+segments+2,index+segments+1);
+  }
+  if(closed) for(const row of [0,rings.length-1]){
+    const [y,,,z=0]=rings[row], center=positions.length/3, start=row*(segments+1);
+    positions.push(0,y,z);uvs.push(.5,row===0?0:1);
+    const top=(row===0)!==ascending;
+    for(let side=0;side<segments;side++){
+      const a=start+side,b=a+1;
+      if(top)indices.push(center,b,a);else indices.push(center,a,b);
+    }
   }
   const geometry=new THREE.BufferGeometry();
   geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
@@ -50,33 +60,76 @@ export function segment(parent,geometry,material) {
 }
 
 const upperLength=.286,lowerLength=.266;
-const sleeveGeo=shape([[.036,.047,.054],[.016,.070,.068],[-.038,.078,.073],[-.109,.074,.071],[-.16,.07,.065],[-.212,.062,.060],[-.243,.064,.064],[-.271,.057,.056],[-.298,.054,.052]],18,.025);
-const forearmGeo=shape([[.025,.051,.05],[-.009,.057,.052],[-.046,.064,.057],[-.107,.056,.052],[-.149,.049,.045],[-.204,.044,.042],[-.232,.047,.044],[-.251,.038,.038],[-.273,.037,.036]],16,.033);
+const sleeveGeo=shape([[.056,.028,.034],[.039,.053,.056],[.012,.071,.070],[-.038,.078,.073],[-.109,.074,.071],[-.16,.07,.065],[-.212,.062,.060],[-.243,.064,.064],[-.271,.057,.056],[-.287,.051,.049],[-.303,.035,.037]],20,.025,true);
+const forearmGeo=shape([[.038,.033,.035],[.019,.054,.050],[-.009,.057,.052],[-.046,.064,.057],[-.107,.056,.052],[-.149,.049,.045],[-.204,.044,.042],[-.232,.045,.044],[-.249,.038,.038],[-.260,.035,.035]],20,.033,true);
+const elbowGeo=shape([[.055,.038,.039],[.026,.054,.052],[.002,.060,.057],[-.024,.055,.053],[-.049,.036,.039]],20,.03,true);
+const cuffGeo=shape([[.019,.039,.039],[.014,.042,.041],[-.010,.040,.038],[-.019,.036,.035]],18,.012,true);
 const wristOffset=new THREE.Vector3(0,.043,.002);
 
-function glove(parent,side,cloth,guard,view) {
-  const hand=new THREE.Group();parent.add(hand);
-  const liner=mat('#181e1a',.94), panel=mat('#383c30',.93), knuckle=mat('#44473c',.69), stitch=mat('#666753',1);
-  piece(hand,shape([[.046,.021,.017],[.031,.028,.019],[.014,.036,.018],[0,.039,.019],[-.024,.034,.018],[-.037,.029,.016]],16,.02),cloth);
-  piece(hand,shape([[.051,.022,.019],[.037,.025,.021],[.026,.027,.020]],12,.02),guard);
-  const split=box(hand,panel,0,.018,.020,.051,.016,.006);split.rotation.z=side*.13;
-  for(let finger=0;finger<4;finger++) {
-    const length=[.029,.036,.035,.027][finger], x=side*(-.025+finger*.0165);
-    const curl=finger===0?.34:.59;
-    const base=cylinder(hand,panel,x,-.026-length*.15,.003,.008,length,9,.009);
-    base.rotation.x=curl;
-    const tip=cylinder(hand,liner,x,-.034-length*.54,-.013,.0073,.018,9,.0078);
-    tip.rotation.x=1.10;
-    const cap=piece(hand,new THREE.SphereGeometry(.008,10,6),knuckle,x,-.022,.013);
-    cap.scale.set(.95,1,.57);
-    if(view)box(hand,stitch,x,-.037,.001,.010,.003,.004);
+function glove(parent, side, cloth, guard, movable) {
+  const hand=new THREE.Group();
+  parent.add(hand);
+  hand.name=side===1?'Right palm':'Left palm';
+  const liner=mat('#383b32',.94), leather=mat('#5c584a',.85), knuckle=mat('#474941',.71);
+  piece(hand,shape([[.049,.022,.019],[.030,.030,.021],[.010,.038,.019],
+    [-.019,.036,.019],[-.034,.030,.016]],18,.012,true),cloth);
+  piece(hand,shape([[.051,.025,.020],[.042,.027,.022],[.029,.029,.021]],16,.014,true),guard);
+  const cinch=box(hand,leather,0,.033,.019,.046,.011,.005);
+  cinch.rotation.z=side*.12;
+  for(let i=0;i<4;i++) {
+    const pad=piece(hand,new THREE.SphereGeometry(.0085,10,7),knuckle,side*(-.025+i*.0165),-.017,.014);
+    pad.scale.set(.88,1.28,.57);
   }
-  const thumb=cylinder(hand,panel,-side*.037,-.004,-.006,.010,.036,9,.012);
-  thumb.rotation.set(.62,0,-side*.58);
-  const tip=cylinder(hand,liner,-side*.039,-.018,-.021,.009,.018,9,.010);
-  tip.rotation.set(1.1,0,side*.6);
+  const thumb=new THREE.Group();
+  thumb.position.set(-side*.031,-.001,-.003);
+  const neutralThumb=thumb.position.clone();
+  thumb.rotation.set(.64,0,-side*.74);
+  cylinder(thumb,cloth,0,-.014,0,.009,.032,10,.010);
+  const thumbTip=cylinder(thumb,leather,0,-.033,-.007,.008,.022,10);
+  thumbTip.rotation.x=.78;
+  mergeMeshes(thumb);
   mergeMeshes(hand);
-  return hand;
+  hand.add(thumb);
+
+  const joints=[];
+  for(let i=0;i<4;i++) {
+    const length=[.031,.035,.032,.026][i];
+    const base=new THREE.Group(), distal=new THREE.Group();
+    base.name=(side===1?'Right ':'Left ')+['index','middle','ring','little'][i];
+    distal.name=base.name+' fingertip';
+    base.position.set(side*(-.025+i*.0165),-.029,-.001);
+    cylinder(base,cloth,0,-length*.47,0,.0075,length,10,.0084);
+    distal.position.set(0,-length*.91,0);
+    cylinder(distal,leather,0,-.008,0,.0072,.018,10,.0075);
+    const tip=piece(distal,new THREE.SphereGeometry(.0076,10,7),liner,0,-.017,-.003);
+    tip.scale.set(.95,1.28,.89);
+    mergeMeshes(distal);mergeMeshes(base);
+    base.add(distal);hand.add(base);joints.push({base,distal});
+  }
+  let last=-1,lastCradle=-1;
+  function openFingers(amount,underhand) {
+    if(Math.abs(amount-last)<.002&&Math.abs(underhand-lastCradle)<.002)return;
+    last=amount;lastCradle=underhand;
+    for(const [i,{base,distal}] of joints.entries()){
+      const reach=i<2?1:.47;
+      base.rotation.x=(.64+i*.065)*(1-amount*reach);
+      distal.rotation.x=(.93+i*.06)*(1-amount*reach);
+      base.rotation.z=side*(i-1.5)*amount*.042;
+    }
+    thumb.position.copy(neutralThumb).lerp(cradleThumbPosition,underhand);
+    thumb.rotation.set(.64,0,-side*(.74+amount*.34));
+    thumb.quaternion.slerp(cradleThumbRotation,underhand);
+  }
+  openFingers(0,side===-1?1:0);
+  if(!movable)mergeMeshes(hand);
+  return {hand,openFingers:movable?openFingers:null};
+}
+
+function palmFrame(wrist, back) {
+  const y=new THREE.Vector3(...wrist).normalize();
+  const x=new THREE.Vector3().crossVectors(y,new THREE.Vector3(...back)).normalize();
+  const z=new THREE.Vector3().crossVectors(x,y);
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x,y,z));
 }
 
 function gripRotation(side, sidearm=false) {
@@ -86,30 +139,53 @@ function gripRotation(side, sidearm=false) {
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right,wrist,outward));
 }
 
-const rightGrip=gripRotation(1),leftGrip=gripRotation(-1),leftPistolGrip=gripRotation(-1,true);
-const upPalm=new THREE.Quaternion().setFromEuler(new THREE.Euler(-.86,-1.66,-.16));
+const rightGrip=gripRotation(1),verticalGrip=gripRotation(-1),leftPistolGrip=gripRotation(-1,true);
+const cradle=palmFrame([-.85,-.38,.40],[0,-1,0]);
+const gunToPalm=cradle.clone().invert();
+const cradleThumbPosition=new THREE.Vector3(-.021,.009,.013).applyQuaternion(gunToPalm);
+const cradleThumbRotation=new THREE.Quaternion().setFromUnitVectors(down,
+  new THREE.Vector3(-.035,.80,-.55).normalize().applyQuaternion(gunToPalm));
+const radioPalm=palmFrame([.24,-.63,.74],[1,0,0]);
 const reloadPalm=new THREE.Quaternion().setFromEuler(new THREE.Euler(-.55,-1.5,-1.7));
-const restPalm=new THREE.Quaternion().setFromEuler(new THREE.Euler(-.18,1.22,-.09));
 
-export function createArmRig(parent, {uniform,webbing,vest}, view=false) {
+export function createArmRig(parent, {uniform,webbing,vest}, view=false, articulated=true) {
+  const guardMaterial=mat('#514f40',.94);
   const arms=[1,-1].map(side=>{
     const upper=segment(parent,sleeveGeo,uniform),fore=segment(parent,forearmGeo,uniform);
-    const hand=glove(parent,side,webbing,vest,view);
-    return {side,upper,fore,hand};
+    const bendCover=piece(parent,elbowGeo,uniform), cuff=piece(parent,cuffGeo,guardMaterial);
+    const {hand,openFingers}=glove(parent,side,webbing,vest,articulated&&side===-1);
+    const label=side===1?'Right':'Left';
+    upper.mesh.name=label+' upper arm';
+    fore.mesh.name=label+' forearm';
+    if(!view && articulated) {
+      const outside=-side;
+      const sleevePocket=piece(upper.mesh,new RoundedBoxGeometry(.024,.092,.084,2,.008),uniform,outside*.065,-.094,.007);
+      const flap=box(sleevePocket,vest,outside*.015,.029,.001,.008,.024,.084);
+      flap.rotation.z=-outside*.12;
+      box(sleevePocket,guardMaterial,outside*.014,-.009,.009,.005,.038,.053);
+      for(const y of [-.020,-.008,.004])box(sleevePocket,webbing,outside*.018,y,.007,.003,.002,.036);
+      mergeMeshes(sleevePocket);
+    }
+    return {side,upper,fore,bendCover,cuff,hand,openFingers};
   });
   if(view) parent.traverse(mesh=>{if(mesh.isMesh){mesh.castShadow=false;mesh.receiveShadow=false;}});
   const shoulder=new THREE.Vector3(), wrist=new THREE.Vector3(), palm=new THREE.Vector3(), elbow=new THREE.Vector3();
   const direction=new THREE.Vector3(), pole=new THREE.Vector3(), handRotation=new THREE.Quaternion(), extra=new THREE.Vector3();
+  const via=new THREE.Vector3(), contact=new THREE.Vector3(), contactRotation=new THREE.Quaternion();
   return {
-    update(gun,body,{free=0,radio=0,reload=0}={}) {
+    update(gun,body,{radio=0,headMatrix=null,reload=0}={}) {
       gun.updateMatrix();
-      for(const {side,upper,fore,hand} of arms) {
+      for(const {side,upper,fore,bendCover,cuff,hand,openFingers} of arms) {
         const dominant=side===1;
         palm.copy(dominant?gun.userData.rightGrip:gun.userData.leftGrip).applyMatrix4(gun.matrix);
-        handRotation.copy(gun.quaternion).multiply(dominant?rightGrip:gun.userData.sidearm?leftPistolGrip:leftGrip);
+        let grip=cradle;
+        if(dominant)grip=rightGrip;
+        else if(gun.userData.sidearm)grip=leftPistolGrip;
+        else if(gun.userData.foregrip)grip=verticalGrip;
+        handRotation.copy(gun.quaternion).multiply(grip);
         if(view) {
           if(dominant) shoulder.set(.211,-.320,-.16);
-          else shoulder.set(-.232,-.323,gun.userData.sidearm?-.19:-.365);
+          else shoulder.set(-.232,-.408,gun.userData.sidearm?-.19:-.338);
           if(!dominant && reload>0) {
             extra.set(-.071,-.159,gun.userData.sidearm?.043:-.06).applyMatrix4(gun.matrix);
             extra.y-=Math.sin(reload*Math.PI)*.052;
@@ -118,14 +194,27 @@ export function createArmRig(parent, {uniform,webbing,vest}, view=false) {
           }
           pole.set(side*.45,-1,.06);
         } else {
-          shoulder.set(-side*.215,1.427,dominant?-.004:.053).applyMatrix4(body.matrix);
-          if(!dominant && free>0) {
-            const arc=Math.sin(radio*Math.PI);
-            extra.set(.306+arc*.14-.174*radio,.936+radio*.767,.086-.061*radio+arc*.083).applyMatrix4(body.matrix);
-            palm.lerp(extra,free);
-            handRotation.slerp(restPalm,free).slerp(upPalm,radio);
+          shoulder.set(-side*.215,1.427,dominant?-.004:.047-radio*.055).applyMatrix4(body.matrix);
+          pole.set(-side*.35,-.92,.23);
+          if(!dominant && radio>0 && headMatrix) {
+            // First uncurl on the fore-end. Then travel up in front of the shoulder.
+            // The moving head supplies the arrival point even when it tilts into the cup.
+            const travel=THREE.MathUtils.smoothstep(radio,.09,1);
+            via.set(.305,1.435,.402).applyMatrix4(body.matrix);
+            contact.set(.160,1.657,.050).applyMatrix4(headMatrix);
+            palm.lerp(via,travel);
+            via.lerp(contact,travel);
+            palm.lerp(via,travel);
+            contactRotation.setFromRotationMatrix(headMatrix).multiply(radioPalm);
+            handRotation.slerp(contactRotation,travel);
+            pole.set(.48,-.89+.74*travel,.25+1.22*travel);
           }
-          pole.set(-side*.51,-.81,-.16);
+          pole.applyQuaternion(body.quaternion);
+        }
+        if(openFingers){
+          const amount=view?reload*.83:THREE.MathUtils.smoothstep(radio,0,.24);
+          const underhand=grip===cradle?1-Math.max(reload,radio):0;
+          openFingers(amount,underhand);
         }
         wrist.copy(wristOffset).applyQuaternion(handRotation).add(palm);
         direction.subVectors(wrist,shoulder);
@@ -138,6 +227,10 @@ export function createArmRig(parent, {uniform,webbing,vest}, view=false) {
         elbow.copy(shoulder).addScaledVector(direction,pivot*stretch).addScaledVector(pole,Math.sqrt(Math.max(0,upperLength**2-pivot**2)));
         upper.set(shoulder,elbow);upper.mesh.scale.y=elbow.distanceTo(shoulder)/upperLength;
         fore.set(elbow,wrist);fore.mesh.scale.y=wrist.distanceTo(elbow)/lowerLength;
+        bendCover.position.copy(elbow);
+        bendCover.quaternion.copy(upper.mesh.quaternion).slerp(fore.mesh.quaternion,.5);
+        cuff.position.copy(wrist).lerp(elbow,.048);
+        cuff.quaternion.copy(fore.mesh.quaternion);
         hand.position.copy(palm);hand.quaternion.copy(handRotation);
       }
     },

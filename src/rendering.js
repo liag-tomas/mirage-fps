@@ -59,7 +59,7 @@ export function mergeMeshes(group, recursive = true) {
 
 export function disposeWeapon(group) {
   const geometries=new Set(),materials=new Set(),maps=new Set();
-  group.traverse(o=>{if(o.isMesh){geometries.add(o.geometry);for(const m of(Array.isArray(o.material)?o.material:[o.material])){materials.add(m);if(m.map)maps.add(m.map);}}});
+  group.traverse(o=>{if(o.isMesh&&!o.userData.sharedWeaponArt){geometries.add(o.geometry);for(const m of(Array.isArray(o.material)?o.material:[o.material])){materials.add(m);if(m.map)maps.add(m.map);}}});
   geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());maps.forEach(m=>m.dispose());
 }
 
