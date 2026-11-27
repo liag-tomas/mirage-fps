@@ -1,4 +1,5 @@
-import { THREE, mat, box, cylinder, mergeMeshes, clamp } from './rendering.js';
+import { THREE, mat, box, mergeMeshes, clamp } from './rendering.js';
+import { addGloveDigits, m4Hands, palmFrame } from './glove-poses.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 const down = new THREE.Vector3(0,-1,0);
@@ -66,70 +67,28 @@ const elbowGeo=shape([[.055,.038,.039],[.026,.054,.052],[.002,.060,.057],[-.024,
 const cuffGeo=shape([[.019,.039,.039],[.014,.042,.041],[-.010,.040,.038],[-.019,.036,.035]],18,.012,true);
 const wristOffset=new THREE.Vector3(0,.043,.002);
 
-function glove(parent, side, cloth, guard, movable) {
+function glove(parent, side, cloth, guard) {
   const hand=new THREE.Group();
   parent.add(hand);
   hand.name=side===1?'Right palm':'Left palm';
-  const liner=mat('#383b32',.94), leather=mat('#5c584a',.85), knuckle=mat('#474941',.71);
+  const leather=mat('#5c584a',.85), knuckle=mat('#59584b',.78);
   piece(hand,shape([[.049,.022,.019],[.030,.030,.021],[.010,.038,.019],
     [-.019,.036,.019],[-.034,.030,.016]],18,.012,true),cloth);
   piece(hand,shape([[.051,.025,.020],[.042,.027,.022],[.029,.029,.021]],16,.014,true),guard);
-  const cinch=box(hand,leather,0,.033,.019,.046,.011,.005);
+  const cinch=piece(hand,new RoundedBoxGeometry(.040,.009,.004,2,.0018),leather,0,.034,.020);
   cinch.rotation.z=side*.12;
+  if(side===-1)piece(hand,shape([[.031,.013,.003],[.021,.024,.008],[.006,.027,.008],
+    [-.014,.024,.006],[-.025,.013,.002]],18,.009,true),leather,0,0,-.017);
+  const thumbWeb=piece(hand,shape([[.022,.007,.005],[.015,.014,.011],[.002,.016,.013],
+    [-.014,.013,.010],[-.023,.005,.004]],16,.009,true),cloth,.020,.007,-.006);
+  thumbWeb.rotation.z=-.28;
   for(let i=0;i<4;i++) {
-    const pad=piece(hand,new THREE.SphereGeometry(.0085,10,7),knuckle,side*(-.025+i*.0165),-.017,.014);
-    pad.scale.set(.88,1.28,.57);
+    const x=.025-i*.0165, surface=.019*Math.sqrt(1-(x/.036)**2);
+    const pad=piece(hand,new RoundedBoxGeometry(.0135,.017,.0042,3,.002),knuckle,x,-.016,surface);
+    pad.rotation.set(.10,x*13,-x*3);
   }
-  const thumb=new THREE.Group();
-  thumb.position.set(-side*.031,-.001,-.003);
-  const neutralThumb=thumb.position.clone();
-  thumb.rotation.set(.64,0,-side*.74);
-  cylinder(thumb,cloth,0,-.014,0,.009,.032,10,.010);
-  const thumbTip=cylinder(thumb,leather,0,-.033,-.007,.008,.022,10);
-  thumbTip.rotation.x=.78;
-  mergeMeshes(thumb);
   mergeMeshes(hand);
-  hand.add(thumb);
-
-  const joints=[];
-  for(let i=0;i<4;i++) {
-    const length=[.031,.035,.032,.026][i];
-    const base=new THREE.Group(), distal=new THREE.Group();
-    base.name=(side===1?'Right ':'Left ')+['index','middle','ring','little'][i];
-    distal.name=base.name+' fingertip';
-    base.position.set(side*(-.025+i*.0165),-.029,-.001);
-    cylinder(base,cloth,0,-length*.47,0,.0075,length,10,.0084);
-    distal.position.set(0,-length*.91,0);
-    cylinder(distal,leather,0,-.008,0,.0072,.018,10,.0075);
-    const tip=piece(distal,new THREE.SphereGeometry(.0076,10,7),liner,0,-.017,-.003);
-    tip.scale.set(.95,1.28,.89);
-    mergeMeshes(distal);mergeMeshes(base);
-    base.add(distal);hand.add(base);joints.push({base,distal});
-  }
-  let last=-1,lastCradle=-1;
-  function openFingers(amount,underhand) {
-    if(Math.abs(amount-last)<.002&&Math.abs(underhand-lastCradle)<.002)return;
-    last=amount;lastCradle=underhand;
-    for(const [i,{base,distal}] of joints.entries()){
-      const reach=i<2?1:.47;
-      base.rotation.x=(.64+i*.065)*(1-amount*reach);
-      distal.rotation.x=(.93+i*.06)*(1-amount*reach);
-      base.rotation.z=side*(i-1.5)*amount*.042;
-    }
-    thumb.position.copy(neutralThumb).lerp(cradleThumbPosition,underhand);
-    thumb.rotation.set(.64,0,-side*(.74+amount*.34));
-    thumb.quaternion.slerp(cradleThumbRotation,underhand);
-  }
-  openFingers(0,side===-1?1:0);
-  if(!movable)mergeMeshes(hand);
-  return {hand,openFingers:movable?openFingers:null};
-}
-
-function palmFrame(wrist, back) {
-  const y=new THREE.Vector3(...wrist).normalize();
-  const x=new THREE.Vector3().crossVectors(y,new THREE.Vector3(...back)).normalize();
-  const z=new THREE.Vector3().crossVectors(x,y);
-  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x,y,z));
+  return {hand,setFingerPose:addGloveDigits(hand,side,cloth)};
 }
 
 function gripRotation(side, sidearm=false) {
@@ -140,12 +99,10 @@ function gripRotation(side, sidearm=false) {
 }
 
 const rightGrip=gripRotation(1),verticalGrip=gripRotation(-1),leftPistolGrip=gripRotation(-1,true);
-const cradle=palmFrame([-.85,-.38,.40],[0,-1,0]);
-const gunToPalm=cradle.clone().invert();
-const cradleThumbPosition=new THREE.Vector3(-.021,.009,.013).applyQuaternion(gunToPalm);
-const cradleThumbRotation=new THREE.Quaternion().setFromUnitVectors(down,
-  new THREE.Vector3(-.035,.80,-.55).normalize().applyQuaternion(gunToPalm));
+const cradle=m4Hands.left.frame;
+const carryPalm=palmFrame([.64,-.69,-.33],[.78,.34,.36]);
 const radioPalm=palmFrame([.24,-.63,.74],[1,0,0]);
+const ease=THREE.MathUtils.smootherstep;
 const reloadPalm=new THREE.Quaternion().setFromEuler(new THREE.Euler(-.55,-1.5,-1.7));
 
 export function createArmRig(parent, {uniform,webbing,vest}, view=false, articulated=true) {
@@ -153,7 +110,7 @@ export function createArmRig(parent, {uniform,webbing,vest}, view=false, articul
   const arms=[1,-1].map(side=>{
     const upper=segment(parent,sleeveGeo,uniform),fore=segment(parent,forearmGeo,uniform);
     const bendCover=piece(parent,elbowGeo,uniform), cuff=piece(parent,cuffGeo,guardMaterial);
-    const {hand,openFingers}=glove(parent,side,webbing,vest,articulated&&side===-1);
+    const {hand,setFingerPose}=glove(parent,side,webbing,vest);
     const label=side===1?'Right':'Left';
     upper.mesh.name=label+' upper arm';
     fore.mesh.name=label+' forearm';
@@ -166,23 +123,44 @@ export function createArmRig(parent, {uniform,webbing,vest}, view=false, articul
       for(const y of [-.020,-.008,.004])box(sleevePocket,webbing,outside*.018,y,.007,.003,.002,.036);
       mergeMeshes(sleevePocket);
     }
-    return {side,upper,fore,bendCover,cuff,hand,openFingers};
+    return {side,upper,fore,bendCover,cuff,hand,setFingerPose};
   });
   if(view) parent.traverse(mesh=>{if(mesh.isMesh){mesh.castShadow=false;mesh.receiveShadow=false;}});
   const shoulder=new THREE.Vector3(), wrist=new THREE.Vector3(), palm=new THREE.Vector3(), elbow=new THREE.Vector3();
   const direction=new THREE.Vector3(), pole=new THREE.Vector3(), handRotation=new THREE.Quaternion(), extra=new THREE.Vector3();
-  const via=new THREE.Vector3(), contact=new THREE.Vector3(), contactRotation=new THREE.Quaternion();
+  const contact=new THREE.Vector3(), contactRotation=new THREE.Quaternion();
+  const carryRotation=new THREE.Quaternion(), approachOffset=new THREE.Vector3();
+  const wristAxis=new THREE.Vector3(), elbowAxis=new THREE.Vector3(), wristSwing=new THREE.Quaternion();
+  const elbowPlane=new THREE.Vector3();
+  function locateElbow(scale,advanceShoulder){
+    wrist.copy(wristOffset).multiplyScalar(scale).applyQuaternion(handRotation).add(palm);
+    direction.subVectors(wrist,shoulder);
+    let distance=Math.max(.001,direction.length());
+    direction.multiplyScalar(1/distance);
+    if(advanceShoulder){
+      const advance=clamp(distance-(upperLength+lowerLength-.006),0,.040);
+      shoulder.addScaledVector(direction,advance);distance-=advance;
+    }
+    const reach=clamp(distance,.05,upperLength+lowerLength-.002);
+    const pivot=(upperLength**2-lowerLength**2+reach**2)/(2*reach);
+    elbowPlane.copy(pole).addScaledVector(direction,-pole.dot(direction)).normalize();
+    elbow.copy(shoulder).addScaledVector(direction,pivot*Math.max(1,distance/reach))
+      .addScaledVector(elbowPlane,Math.sqrt(Math.max(0,upperLength**2-pivot**2)));
+  }
   return {
     update(gun,body,{radio=0,headMatrix=null,reload=0,shouldered=false}={}) {
       gun.updateMatrix();
-      for(const {side,upper,fore,bendCover,cuff,hand,openFingers} of arms) {
+      const handScale=gun.scale.x;
+      for(const {side,upper,fore,bendCover,cuff,hand,setFingerPose} of arms) {
         const dominant=side===1;
         palm.copy(dominant?gun.userData.rightGrip:gun.userData.leftGrip).applyMatrix4(gun.matrix);
         let grip=cradle;
-        if(dominant)grip=rightGrip;
+        if(dominant)grip=gun.name==='m4a1'?m4Hands.right.frame:rightGrip;
         else if(gun.userData.sidearm)grip=leftPistolGrip;
         else if(gun.userData.foregrip)grip=verticalGrip;
         handRotation.copy(gun.quaternion).multiply(grip);
+        const fitted=grip===cradle||grip===m4Hands.right.frame;
+        let release=0,press=0,wristFollow=0;
         if(view) {
           if(dominant) shoulder.set(.211,-.320,-.16);
           else shoulder.set(-.232,-.408,gun.userData.sidearm?-.19:-.338);
@@ -191,6 +169,7 @@ export function createArmRig(parent, {uniform,webbing,vest}, view=false, articul
             extra.y-=Math.sin(reload*Math.PI)*.052;
             palm.lerp(extra,reload);
             handRotation.slerp(reloadPalm,reload);
+            release=ease(reload,0,.7);
           }
           pole.set(side*.45,-1,.06);
         } else {
@@ -199,39 +178,37 @@ export function createArmRig(parent, {uniform,webbing,vest}, view=false, articul
           shoulder.applyMatrix4(body.matrix);
           pole.set(-side*.35,-.92,.23);
           if(!dominant && radio>0 && headMatrix) {
-            // First uncurl on the fore-end. Then travel up in front of the shoulder.
-            // The moving head supplies the arrival point even when it tilts into the cup.
-            const travel=THREE.MathUtils.smoothstep(radio,.09,1);
-            via.set(.305,1.435,.402).applyMatrix4(body.matrix);
+            // Leave the underside first. Between the chest and the ear the
+            // fingers stay softly curled and point back towards the character.
+            const travel=ease(radio,.09,1);
+            const clearance=ease(radio,0,.20)*(1-ease(radio,.24,.63));
+            approachOffset.set(-.008,-.019,.002).applyQuaternion(gun.quaternion);
+            palm.addScaledVector(approachOffset,clearance);
             contact.set(.160,1.657,.050).applyMatrix4(headMatrix);
-            palm.lerp(via,travel);
-            via.lerp(contact,travel);
-            palm.lerp(via,travel);
+            palm.lerp(contact,travel);
+            approachOffset.set(0,0,.042).applyQuaternion(body.quaternion);
+            palm.addScaledVector(approachOffset,4*travel*(1-travel));
+            carryRotation.copy(body.quaternion).multiply(carryPalm);
             contactRotation.setFromRotationMatrix(headMatrix).multiply(radioPalm);
-            handRotation.slerp(contactRotation,travel);
-            pole.set(.48,-.89+.74*travel,.25+1.22*travel);
+            handRotation.slerp(carryRotation,ease(radio,.08,.68));
+            handRotation.slerp(contactRotation,ease(radio,.51,.99));
+            release=ease(radio,0,.27);
+            press=ease(radio,.70,.97);
+            wristFollow=.68*ease(radio,.045,.28)*(1-ease(radio,.74,.98));
+            pole.set(.35-.11*travel,-.92+.10*travel,.23+.53*travel+.53*ease(travel,.48,1));
           }
           pole.applyQuaternion(body.quaternion);
         }
-        if(openFingers){
-          const amount=view?reload*.83:THREE.MathUtils.smoothstep(radio,0,.24);
-          const underhand=grip===cradle?1-Math.max(reload,radio):0;
-          openFingers(amount,underhand);
+        setFingerPose(fitted,release,press);
+        hand.scale.setScalar(handScale);
+        locateElbow(handScale,shouldered&&!dominant);
+        if(wristFollow>0){
+          wristAxis.set(0,1,0).applyQuaternion(handRotation);
+          elbowAxis.subVectors(elbow,palm).normalize();
+          wristSwing.setFromUnitVectors(wristAxis,elbowAxis).multiply(handRotation);
+          handRotation.slerp(wristSwing,wristFollow);
+          locateElbow(handScale,false);
         }
-        wrist.copy(wristOffset).applyQuaternion(handRotation).add(palm);
-        direction.subVectors(wrist,shoulder);
-        let distance=Math.max(.001,direction.length());
-        direction.multiplyScalar(1/distance);
-        if(shouldered&&!dominant) {
-          const advance=clamp(distance-(upperLength+lowerLength-.006),0,.040);
-          shoulder.addScaledVector(direction,advance);
-          distance-=advance;
-        }
-        const reach=clamp(distance,.05,upperLength+lowerLength-.002);
-        const stretch=Math.max(1,distance/reach);
-        const pivot=(upperLength**2-lowerLength**2+reach**2)/(2*reach);
-        pole.addScaledVector(direction,-pole.dot(direction)).normalize();
-        elbow.copy(shoulder).addScaledVector(direction,pivot*stretch).addScaledVector(pole,Math.sqrt(Math.max(0,upperLength**2-pivot**2)));
         upper.set(shoulder,elbow);upper.mesh.scale.y=elbow.distanceTo(shoulder)/upperLength;
         fore.set(elbow,wrist);fore.mesh.scale.y=wrist.distanceTo(elbow)/lowerLength;
         bendCover.position.copy(elbow);

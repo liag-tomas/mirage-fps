@@ -1,4 +1,6 @@
 import { THREE, mat, box, cylinder, mergeMeshes, textTexture } from './rendering.js';
+import { m4Hands } from './glove-poses.js';
+import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 
 function profile(parent, material, width, points, bevel = .0025, offset = 0, openings = []) {
   const outline = new THREE.Shape(points.map(([z,y]) => new THREE.Vector2(z,y)));
@@ -166,25 +168,69 @@ function turnedShell(parent, material, stations, y, flatten = 1) {
   return mesh;
 }
 
-function m4Magazine(parent, {body, steel, edge}) {
-  // Each row describes a side silhouette, from the magazine well down to the toe.
-  const rows = [
-    [-.057,-.087,.041], [-.099,-.087,.041], [-.132,-.090,.040],
-    [-.163,-.097,.040], [-.190,-.107,.040], [-.214,-.118,.039],
-  ];
-  const outline = rows.map(([y,z,w]) => [z-w,y]);
-  for (const [y,z,w] of rows.slice().reverse()) outline.push([z+w,y+.004]);
-  profile(parent, body, .040, outline, .0027);
-  profile(parent, steel, .045, [[-.161,-.212],[-.079,-.208],[-.076,-.215],[-.083,-.219],[-.163,-.222]], .0015);
-  for (const side of [-1,1]) {
-    for (const shift of [-.024,0,.024]) {
-      const ridge = rows.slice(1).map(([y,z]) => [z+shift,y+.004]);
-      const inset = ridge.map(([z,y]) => [z-.003,y]);
-      const lip = ridge.slice().reverse().map(([z,y]) => [z+.003,y]);
-      profile(parent, steel, .002, [...inset,...lip], .0008, side*.0205);
+// Rounded perimeter rings carry the pressed channels continuously around the
+// magazine sides. The shallow lower bend is entirely in the silhouette.
+function magazineSkin(parent, material, rows) {
+  const vertices=[],uvs=[],indices=[];
+  const columns=40, cornerSteps=4;
+  let ringSize=0;
+  for(const [rowIndex,[y,center,half,width,press]] of rows.entries()){
+    const start=vertices.length/3, corner=.0034;
+    const put=(x,z)=>{
+      vertices.push(x,y+z*.017,center+z);
+      uvs.push((vertices.length/3-start-1)/(2*columns+4*cornerSteps+4),rowIndex/(rows.length-1));
+    };
+    for(const side of [1,-1]){
+      for(let j=0;j<=columns;j++){
+        const t=j/columns, z=side*(t*2-1)*(half-corner);
+        let relief=.00065*Math.sin(t*Math.PI);
+        for(const u of [.20,.50,.80]){
+          const d=(t-u)/(.065+.025*press);
+          if(Math.abs(d)<1)relief-=.0024*press*(.5+.5*Math.cos(d*Math.PI));
+        }
+        put(side*(width+relief),z);
+      }
+      for(let j=1;j<=cornerSteps;j++){
+        const angle=j*Math.PI/(2*cornerSteps);
+        put(side*(width-corner+corner*Math.cos(angle)),side*(half-corner+corner*Math.sin(angle)));
+      }
+      for(let j=0;j<cornerSteps;j++){
+        const angle=j*Math.PI/(2*cornerSteps);
+        put(-side*(width-corner+corner*Math.sin(angle)),side*(half-corner+corner*Math.cos(angle)));
+      }
     }
-    bevelBox(parent, edge, side*.021, -.102, -.087, .002, .002, .066, .0006);
+    ringSize=vertices.length/3-start;
+    if(rowIndex>0)for(let j=0;j<ringSize;j++){
+      const a=start-ringSize+j,b=start-ringSize+(j+1)%ringSize;
+      indices.push(a,b,a+ringSize,b,b+ringSize,a+ringSize);
+    }
   }
+  const bottom=(rows.length-1)*ringSize;
+  for(let j=1;j<ringSize-1;j++)indices.push(0,j+1,j,bottom,bottom+j,bottom+j+1);
+  const geometry=new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+  geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));
+  geometry.setIndex(indices);geometry.computeVertexNormals();
+  parent.add(new THREE.Mesh(geometry,material));
+}
+
+function m4Magazine(parent, {body,steel}) {
+  // height, centerline, half depth, half width, stamping depth
+  const rows=[
+    [-.057,-.087,.0408,.0195,0],[-.080,-.087,.0408,.0195,0],
+    [-.085,-.087,.0408,.0198,0],[-.090,-.087,.0408,.0200,.34],
+    [-.096,-.087,.0408,.0200,.92],[-.104,-.087,.0408,.0200,1],
+    [-.121,-.087,.0407,.0200,1],[-.137,-.0873,.0406,.0200,1],
+    [-.150,-.0880,.0404,.0200,1],[-.164,-.0900,.0403,.0200,1],
+    [-.180,-.0934,.0402,.0200,1],[-.195,-.0976,.0400,.0200,1],
+    [-.206,-.1010,.0398,.0200,1],[-.210,-.1023,.0397,.0200,.67],
+    [-.213,-.1033,.0397,.0200,.18],[-.215,-.1040,.0396,.0197,0],
+  ];
+  const stamped=body.clone();stamped.color.set('#525858');stamped.roughness=.60;stamped.metalness=.53;
+  magazineSkin(parent,stamped,rows);
+  const [y,z,d]=rows.at(-1);
+  magazineSkin(parent,steel,[[y+.002,z,d+.0008,.0202,0],[y+.0008,z,d+.0026,.0218,0],
+    [y-.0031,z-.0005,d+.0026,.0218,0],[y-.0046,z-.0005,d+.001,.0202,0]]);
 }
 
 function m4Sights(parent, {body, steel}, carryHandle) {
@@ -285,7 +331,7 @@ function receiverStamp(parent) {
   const map=new THREE.CanvasTexture(canvas);map.colorSpace=THREE.SRGBColorSpace;map.anisotropy=4;
   const ink=new THREE.MeshStandardMaterial({map,transparent:true,depthWrite:false,roughness:.78,opacity:.68});
   const stamp=new THREE.Mesh(new THREE.PlaneGeometry(.062,.023),ink);
-  stamp.rotation.y=-Math.PI/2;stamp.position.set(-.0282,-.047,-.083);parent.add(stamp);
+  stamp.rotation.y=-Math.PI/2;stamp.position.set(-.0281,-.047,-.083);parent.add(stamp);
 }
 
 let surfaceFinish;
@@ -307,42 +353,96 @@ function brushedFinish() {
   return surfaceFinish;
 }
 
+function m4Receiver(parent,{body,steel,polymer,grip}) {
+  const casting=body.clone();casting.color.set('#41484b');casting.roughness=.64;
+  const phosphate=steel.clone();phosphate.color.set('#4c5354');phosphate.roughness=.66;
+  turnedShell(parent,body,[[-.135,.019],[-.128,.023],[-.121,.027],[-.101,.0275],
+    [.098,.0265],[.123,.026],[.137,.023],[.145,.018]],.016);
+  profile(parent,body,.045,[[-.128,.015],[-.115,.020],[.113,.020],[.136,.015],
+    [.140,.005],[.129,-.010],[.111,-.015],[-.115,-.015],[-.130,-.006]],.0037);
+  // The shallow parting line and stepped magwell lip catch light in side view.
+  profile(parent,steel,.050,[[-.125,-.012],[.125,-.012],[.126,-.016],[-.123,-.017]],.001);
+  profile(parent,body,.006,[[-.122,-.010],[-.114,-.005],[.082,-.006],[.115,-.002],
+    [.124,.003],[.121,-.008],[.107,-.012],[-.114,-.013]],.0015,-.0225);
+  profile(parent,casting,.050,[[-.130,-.016],[.120,-.015],[.132,-.022],[.118,-.029],
+    [.102,-.033],[.094,-.045],[.082,-.054],[.067,-.057],[.051,-.049],
+    [.036,-.040],[.023,-.037],[-.030,-.037],[-.042,-.047],[-.041,-.067],
+    [-.126,-.070],[-.134,-.054]],.0037);
+  profile(parent,casting,.055,[[-.128,-.024],[-.110,-.028],[-.048,-.028],[-.037,-.034],
+    [-.042,-.069],[-.126,-.074],[-.132,-.060]],.0024);
+  profile(parent,casting,.059,[[-.128,-.069],[-.044,-.065],[-.039,-.068],[-.039,-.074],
+    [-.129,-.079],[-.134,-.075],[-.133,-.071]],.0015);
+  rail(parent,steel,-.117,.131,.042,.036);
+  bevelBox(parent,phosphate,0,.040,.132,.071,.010,.017,.0024);
+  for(const side of [-1,1]){
+    const ear=bevelBox(parent,body,side*.030,.039,.132,.018,.010,.023,.002);
+    ear.rotation.x=side*.06;
+    for(let j=0;j<3;j++)bevelBox(parent,grip,side*(.023+j*.004),.044,.133,.0015,.001,.012,.0004);
+  }
+  // Closed exterior cover, pressed center, rolled hinge and tapered rear boss.
+  const cover=[[-.107,.012],[-.102,.025],[.004,.024],[.011,.018],[.009,.002],[-.098,.000],[-.105,.004]];
+  profile(parent,polymer,.004,cover,.0017,.0267);
+  profile(parent,phosphate,.003,[[-.102,.010],[-.098,.021],[.002,.021],[.006,.017],
+    [.005,.005],[-.098,.005]],.0012,.0291);
+  profile(parent,body,.0018,[[-.092,.009],[-.088,.017],[-.028,.017],[-.021,.014],
+    [-.024,.009]],.0009,.031);
+  bevelBox(parent,steel,.032,.014,-.005,.003,.009,.012,.0013);
+  for(const [z,length] of [[-.094,.022],[-.063,.020],[-.029,.030],[.000,.013]])
+    axial(parent,phosphate,.0005,z,.0027,length,14).position.x=.029;
+  const facet=(points,material)=>{
+    const geometry=new ConvexGeometry(points.map(p=>new THREE.Vector3(...p)));
+    const positions=geometry.getAttribute('position'),uvs=[];
+    for(let i=0;i<positions.count;i++)uvs.push(positions.getZ(i)*8,positions.getY(i)*8);
+    geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));
+    parent.add(new THREE.Mesh(geometry,material));
+  };
+  facet([[.022,-.002,.013],[.022,.023,.013],[.022,.025,.044],[.022,-.005,.052],
+    [.034,.003,.020],[.039,.018,.031],[.037,.016,.042],[.033,.000,.044]],casting);
+  facet([[.022,-.005,.057],[.021,.018,.052],[.020,.018,.095],[.023,-.007,.094],
+    [.036,.001,.072],[.038,.012,.078],[.037,.005,.098]],casting);
+  const axis=new THREE.Vector3(.49,.10,.87).normalize();
+  const button=cylinder(parent,casting,.035,.009,.082,.010,.030,20,.012);
+  button.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),axis);
+  const cap=cylinder(parent,phosphate,0,0,0,.0098,.005,20,.0108);
+  cap.quaternion.copy(button.quaternion);cap.position.copy(button.position).addScaledVector(axis,.016);
+  for(const side of [-1,1]){
+    // Raised pivot bosses stand proud of the lower's flat side panels.
+    profile(parent,casting,.004,[[-.128,-.019],[-.118,-.012],[-.105,-.014],[-.103,-.022],
+      [-.113,-.028],[-.125,-.026]],.0013,side*.025);
+    fastener(parent,steel,side*.028,-.020,-.116,.0061);
+    fastener(parent,phosphate,side*.026,-.021,.111,.0056);
+    for(const z of [.020,.052])fastener(parent,steel,side*.0255,-.027,z,.0025);
+  }
+  const fence=[[-.081,-.025],[-.030,-.024],[-.023,-.029],[-.025,-.037],
+    [-.030,-.039],[-.031,-.032],[-.076,-.031]];
+  profile(parent,casting,.006,fence,.0014,.0266);
+  bevelBox(parent,grip,.028,-.036,-.038,.004,.012,.014,.002);
+  for(let j=0;j<3;j++)bevelBox(parent,phosphate,.0303,-.039+j*.003,-.038,.0013,.0011,.009,.0004);
+  profile(parent,casting,.006,[[-.109,-.015],[-.103,-.023],[-.065,-.025],[-.048,-.020],
+    [-.035,-.016],[-.048,-.011],[-.078,-.016]],.0018,-.026);
+  profile(parent,phosphate,.005,[[-.060,-.030],[-.024,-.028],[-.017,-.024],[-.018,-.020],
+    [-.024,-.018],[-.033,-.023],[-.059,-.024]],.0014,-.0288);
+  profile(parent,steel,.006,[[-.028,-.025],[-.023,-.011],[-.022,.001],[-.018,.006],
+    [-.011,.005],[-.009,-.002],[-.014,-.009],[-.018,-.026]],.0014,-.030);
+  profile(parent,phosphate,.003,[[-.025,.001],[-.023,.008],[-.014,.011],[-.007,.007],
+    [-.006,.001],[-.010,-.004],[-.019,-.006]],.0013,-.0337);
+  for(let j=0;j<3;j++){
+    const rib=bevelBox(parent,steel,-.0354,.000+j*.0027,-.016,.0014,.001,.012,.0004);
+    rib.rotation.x=.16;
+  }
+  fastener(parent,steel,-.029,-.029,.062,.0082);
+  profile(parent,steel,.005,[[.059,-.030],[.073,-.028],[.085,-.036],[.081,-.041],[.061,-.035]],.001,-.027);
+  receiverStamp(parent);
+}
+
 function m4Model(parent, materials) {
-  const {body,polymer,steel,edge} = materials;
+  const {body,polymer,steel}=materials;
   const finish=brushedFinish();
   for(const material of [body,polymer,steel]){
     material.roughnessMap=finish;material.bumpMap=finish;
     material.bumpScale=material===polymer?.00048:.00023;
   }
-  // Curved receiver crown over a forged lower, with the open area above the trigger guard.
-  turnedShell(parent, body, [[-.126,.020],[-.121,.026],[.117,.026],[.135,.024],[.145,.018]], .017);
-  profile(parent,body,.052,[[-.125,.021],[.134,.021],[.140,.009],[.119,-.016],[-.115,-.018],[-.128,-.005]],.0035);
-  profile(parent,body,.049,[[-.130,-.011],[.127,-.011],[.134,-.020],[.111,-.032],
-    [.090,-.055],[.066,-.061],[.044,-.052],[.026,-.038],[-.033,-.039],
-    [-.041,-.068],[-.124,-.074],[-.135,-.060]],.003);
-  profile(parent,body,.055,[[-.129,-.031],[-.036,-.033],[-.041,-.073],[-.130,-.078],[-.134,-.066]],.0025);
-  rail(parent,steel,-.117,.131,.042,.036);
-  bevelBox(parent,steel,0,.042,.130,.067,.009,.018,.0015);
-  bevelBox(parent,polymer,.026,.012,-.038,.004,.021,.111,.0015);
-  bevelBox(parent,steel,.030,.010,-.039,.003,.015,.100,.001);
-  bevelBox(parent,edge,.030,.000,-.039,.003,.003,.104,.0008);
-  profile(parent,body,.013,[[.023,.022],[.041,.027],[.053,.001],[.035,-.006]],.0015,.029);
-  const assist=cylinder(parent,body,.032,.006,.080,.011,.043,14);
-  assist.rotation.set(1.21,0,-.43);
-  for(const side of [-1,1]) {
-    fastener(parent,steel,side*.027,-.012,-.115,.004);
-    fastener(parent,steel,side*.027,-.015,.100,.0045);
-    fastener(parent,edge,side*.026,-.031,.066,.0038);
-  }
-  bevelBox(parent,steel,-.028,-.017,-.046,.004,.008,.044,.001);
-  bevelBox(parent,body,-.030,-.002,-.022,.006,.020,.012,.0015);
-  profile(parent,body,.007,[[-.110,-.012],[-.101,-.023],[-.066,-.024],[-.048,-.017],
-    [-.038,-.013],[-.048,-.009],[-.077,-.013]],.0018,-.026);
-  bevelBox(parent,steel,-.031,-.022,.014,.006,.010,.023,.0015);
-  for (let i=0;i<4;i++)box(parent,polymer,-.035,-.023,.006+i*.004,.002,.006,.0014);
-  fastener(parent,steel,-.029,-.029,.062,.0082);
-  profile(parent,steel,.005,[[.059,-.030],[.073,-.028],[.085,-.036],[.081,-.041],[.061,-.035]],.001,-.027);
-  receiverStamp(parent);
+  m4Receiver(parent,materials);
 
   // Twin moulded shells, separated by a fine seam and two retaining collars.
   const stations=[[-.346,.025],[-.343,.028]];
@@ -364,7 +464,7 @@ function m4Model(parent, materials) {
   turnedShell(parent,steel,[[-.542,.010],[-.537,.011],[-.514,.011],[-.510,.013],
     [-.440,.013],[-.438,.010],[-.414,.010],[-.410,.013],[-.356,.013],[-.352,.018]],.018);
   m4Magazine(parent,materials);
-  return {rear:.105,front:-.365,nose:-.542,stockAt:.351,gripAt:.056,supportAt:-.227,supportY:-.027,railY:.044};
+  return {rear:.105,front:-.365,nose:-.542,stockAt:.351,gripAt:.056,supportAt:m4Hands.left.origin[2],supportY:-.027,railY:.044};
 }
 
 function scarModel(parent, materials) {
@@ -474,14 +574,16 @@ function buildWeaponModel(id, attachments) {
     if(gripMode) foregrip(gun,materials,supportAt,supportY-.012,gripMode);
     sockets = {
       sight, muzzle:muzzle(gun,materials,nose,attachments.muzzle||0), stock:[0,-.032,stockAt+.007],
-      right:id==='m4a1'?[.022,-.106,gripAt+.052]:[.031,-.122,gripAt+.009],
-      left:gripMode?[-.026,supportY-.061,supportAt]:[-.015,supportY-.006,supportAt],
+      right:id==='m4a1'?m4Hands.right.origin:[.031,-.122,gripAt+.009],
+      left:gripMode?[-.026,supportY-.061,supportAt]:id==='m4a1'?m4Hands.left.origin:[-.015,supportY-.006,supportAt],
     };
   }
-  const nameplate = new THREE.Mesh(new THREE.PlaneGeometry(id==='m1911'?.048:.064,.011),new THREE.MeshBasicMaterial({map:textTexture(id==='mk14'?'MK14 / EBR':id.toUpperCase(),'#969c8d','#424844',256,48)}));
-  nameplate.position.set(id==='m1911'?.023:id==='scar'?.038:id==='m4a1'?.0255:.033,id==='m1911'?.036:-.028,id==='m1911'?-.047:.058);
-  nameplate.rotation.y=Math.PI/2;
-  gun.add(nameplate);
+  if(id!=='m4a1'){
+    const nameplate = new THREE.Mesh(new THREE.PlaneGeometry(id==='m1911'?.048:.064,.011),new THREE.MeshBasicMaterial({map:textTexture(id==='mk14'?'MK14 / EBR':id.toUpperCase(),'#969c8d','#424844',256,48)}));
+    nameplate.position.set(id==='m1911'?.023:id==='scar'?.038:.033,id==='m1911'?.036:-.028,id==='m1911'?-.047:.058);
+    nameplate.rotation.y=Math.PI/2;
+    gun.add(nameplate);
+  }
   mergeMeshes(gun);
   const center = new THREE.Box3().setFromObject(gun).getCenter(new THREE.Vector3());
   return { model:gun, center, sockets };

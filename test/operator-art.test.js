@@ -1,64 +1,126 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createOperator } from '../src/human.js';
+import { createOperator, createFirstPersonArms } from '../src/human.js';
 import { makeWeapon } from '../src/weapons.js';
 
 const canvasContext=new Proxy({}, {get:(obj,key)=>obj[key]||(()=>{})});
 globalThis.document={createElement:()=>({getContext:()=>canvasContext})};
 
+const tipOf=(digit,target=new THREE.Vector3())=>
+  digit.getVertexPosition(digit.geometry.getAttribute('position').count-1,target);
+
+function surface(gun,object,start,direction){
+  const ray=new THREE.Raycaster(new THREE.Vector3(...start).applyMatrix4(gun.matrixWorld),
+    new THREE.Vector3(...direction).transformDirection(gun.matrixWorld));
+  const hit=ray.intersectObject(object,true)[0];
+  assert.ok(hit,'expected to intersect the visible surface of '+object.name);
+  return gun.worldToLocal(hit.point);
+}
+
 test('the support hand releases the fore-end, touches the ear with the elbow in front, and returns',()=>{
   const actor=createOperator(), root=actor.root;
   const head=root.getObjectByName('Head'), palm=root.getObjectByName('Left palm');
-  const index=root.getObjectByName('Left index'), middle=root.getObjectByName('Left middle fingertip');
+  const index=root.getObjectByName('Left index'), middle=root.getObjectByName('Left middle');
   const elbow=root.getObjectByName('Left forearm'), shoulder=root.getObjectByName('Left upper arm');
   const socket=new THREE.Vector3(), tip=new THREE.Vector3(), inverseHead=new THREE.Matrix4();
-  const curled=index.rotation.x, dt=1/60;
-  let opening=false, contact=false, returned=false, left=0, right=0;
+  const curled=tipOf(index),dt=1/60, wrist=new THREE.Vector3(),toElbow=new THREE.Vector3();
+  const prevRotation=palm.quaternion.clone();
+  let opening=false,contact=false,returned=false,left=0,right=0,descending=0,previousGap=0;
   // The first action and the first direction are random. This covers either ordering.
   for(let frame=0;frame<60*22;frame++){
     actor.animate(dt,frame*dt);
+    root.updateMatrixWorld(true);
     const gap=palm.position.distanceTo(socket.copy(actor.gun.userData.leftGrip).applyMatrix4(actor.gun.matrix));
-    if(gap<.0003&&index.rotation.x<curled*.86)opening=true;
-    if(palm.position.y>1.565 && Math.abs(head.rotation.y-.035)<.001){
-      root.updateMatrixWorld(true);
+    const uncurl=tipOf(index,tip).distanceTo(curled);
+    if(gap<.012&&uncurl>.004)opening=true;
+    if(palm.position.y>1.565 && Math.abs(head.rotation.y-.035)<.00015){
       inverseHead.copy(head.children[0].matrixWorld).invert();
-      tip.set(0,-.017,-.003).applyMatrix4(middle.matrixWorld).applyMatrix4(inverseHead);
+      tipOf(middle,tip).applyMatrix4(middle.matrixWorld).applyMatrix4(inverseHead);
       // Outer face of the left ear cushion, in the unposed head's coordinates.
       assert.ok(tip.x>.129 && tip.x<.149 && Math.abs(tip.y-1.701)<.033 && Math.abs(tip.z+.016)<.030);
       assert.ok(elbow.position.z>shoulder.position.z+.14,'elbow stays on the front side of the shoulder');
       assert.ok(elbow.position.y<palm.position.y-.055,'forearm rises from elbow to hand');
       contact=true;
     }
-    if(contact && gap<.0001 && Math.abs(index.rotation.x-curled)<.004)returned=true;
+    if(contact&&gap<previousGap&&gap>.15&&gap<.46){
+      // The hand travels down the chest, with its fingertips towards the body.
+      tipOf(index,tip).applyMatrix4(index.matrixWorld);
+      assert.ok(tip.x<palm.position.x+.012,'returning fingertips must not flare outwards');
+      wrist.set(0,1,0).applyQuaternion(palm.quaternion);
+      toElbow.subVectors(elbow.position,palm.position).normalize();
+      assert.ok(wrist.dot(toElbow)>.85,'wrist follows the forearm through the middle of the return');
+      assert.ok(elbow.position.x-shoulder.position.x<.20,'elbow stays close to the body');
+      descending++;
+    }
+    assert.ok(prevRotation.angleTo(palm.quaternion)<.14,'no frame-to-frame wrist flip');
+    prevRotation.copy(palm.quaternion);previousGap=gap;
+    if(contact&&gap<.0001&&uncurl<.0004)returned=true;
     if(Math.abs(head.rotation.y)>.74) {
       assert.ok(gap<.0001,'support hand stays attached throughout a look to either side');
       if(head.rotation.y>0)left++;else right++;
     }
     assert.ok(elbow.scale.y<1.035&&shoulder.scale.y<1.035,'gesture stays within reach');
   }
-  assert.ok(opening&&contact&&returned,'release, contact, and regrip all occurred');
+  assert.ok(opening&&contact&&descending>15&&returned,'release, contact, return path, and regrip all occurred');
   assert.ok(left>20&&right>20,'both directions have a visible dwell');
 });
 
-test('the lower M4 magazine silhouette curves toward the muzzle',()=>{
+test('the M4 magazine has a vertical upper section, a shallow forward curve, and a seated floorplate',()=>{
   const gun=makeWeapon('m4a1');
-  const shoulder=new THREE.Box3(), toe=new THREE.Box3(), vertex=new THREE.Vector3();
   gun.updateMatrixWorld(true);
-  // Compare the actual side silhouette above and below the bend, excluding the grip.
-  gun.traverse(mesh=>{
-    if(!mesh.isMesh)return;
-    const positions=mesh.geometry.getAttribute('position');
-    for(let i=0;i<positions.count;i++){
-      vertex.fromBufferAttribute(positions,i).applyMatrix4(mesh.matrixWorld);
-      if(vertex.z>=-.034||vertex.z<=-.19||Math.abs(vertex.x)>.029)continue;
-      if(vertex.y>-.119&&vertex.y<-.093)shoulder.expandByPoint(vertex);
-      if(vertex.y>-.215&&vertex.y<-.206)toe.expandByPoint(vertex);
-    }
+  const centers=[-.105,-.136,-.161,-.184,-.212].map(y=>{
+    const front=surface(gun,gun,[0,y,-.28],[0,0,1]).z;
+    const rear=surface(gun,gun,[0,y,-.024],[0,0,-1]).z;
+    assert.ok(rear-front>.077&&rear-front<.084);
+    return (front+rear)/2;
   });
-  assert.ok(!shoulder.isEmpty()&&!toe.isEmpty());
-  assert.ok(toe.min.z<shoulder.min.z-.014&&toe.max.z<shoulder.max.z-.014);
-  assert.ok(gun.userData.muzzle.z<toe.min.z);
+  assert.ok(Math.abs(centers[0]-centers[1])<.0015);
+  for(let i=2;i<centers.length;i++)assert.ok(centers[i]<centers[i-1]);
+  const bend=centers[0]-centers.at(-1);
+  assert.ok(bend>.012&&bend<.020);
+  const floor=z=>surface(gun,gun,[0,-.28,z],[0,1,0]).y;
+  assert.ok(Math.abs(floor(-.13)-floor(-.078))<.0025);
+});
+
+test('the rendered M4 gloves meet the actual grip, trigger and handguard in both camera rigs',()=>{
+  const actor=createOperator({combat:true});
+  const fpRoot=new THREE.Group(),fpArms=new THREE.Group(),fpGun=makeWeapon('m4a1');
+  fpRoot.add(fpGun,fpArms);fpGun.scale.setScalar(.79);
+  fpGun.position.set(.13,-.18,-.42);fpGun.rotation.set(.12,-.16,-.06);
+  createFirstPersonArms(fpArms).update(fpGun);
+  for(const [root,gun] of [[actor.root,actor.gun],[fpRoot,fpGun]]){
+    root.updateMatrixWorld(true);
+    const right=root.getObjectByName('Right palm'),left=root.getObjectByName('Left palm');
+    for(const [y,z] of [[-.101,.082],[-.109,.087],[-.077,.085]]){
+      const grip=surface(gun,gun,[.15,y,z],[-1,0,0]);
+      const palm=surface(gun,right,[0,y,z],[1,0,0]);
+      assert.ok(Math.abs(grip.x-palm.x)<.007,'broad contact on the rear grip');
+    }
+    const trigger=surface(gun,gun,[0,-.067,-.018],[0,0,1]);
+    const pad=surface(gun,root.getObjectByName('Right index'),[0,-.067,.016],[0,0,-1]);
+    assert.ok(Math.abs(pad.z-trigger.z)<.0025,'the index pad touches the trigger face');
+    for(const name of ['middle','ring','little']){
+      const digit=root.getObjectByName('Right '+name);
+      const end=gun.worldToLocal(digit.localToWorld(tipOf(digit)));
+      const side=surface(gun,gun,[-.12,end.y,end.z],[1,0,0]);
+      assert.ok(end.x<0&&Math.abs(end.x-side.x)<.007,name+' wraps the opposite face of the grip');
+    }
+    for(const [x,z] of [[-.008,-.260],[.004,-.275],[-.008,-.288]]){
+      const guard=surface(gun,gun,[x,-.09,z],[0,1,0]),palm=surface(gun,left,[x,.008,z],[0,-1,0]);
+      assert.ok(Math.abs(guard.y-palm.y)<.008,'palm supports the front half from below');
+    }
+    const maxSide=surface(gun,gun,[.14,.016,-.262],[-1,0,0]).x;
+    for(const name of ['index','middle','ring','little']){
+      const digit=root.getObjectByName('Left '+name), point=new THREE.Vector3();
+      let outer=-Infinity;
+      for(let i=0;i<digit.geometry.attributes.position.count;i++){
+        gun.worldToLocal(digit.localToWorld(digit.getVertexPosition(i,point)));
+        outer=Math.max(outer,point.x);
+      }
+      assert.ok(outer<maxSide+.007,'gloved fingertips hug the lower edge');
+    }
+  }
 });
 
 test('the shouldered M4 stays within the support arm’s reach while standing, crouching, and aiming',()=>{

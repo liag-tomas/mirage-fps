@@ -35,7 +35,6 @@ export function createFirstPersonArms(parent) {
 }
 
 const smooth=THREE.MathUtils.smoothstep;
-const envelope=(time,attack,release,end)=>smooth(time,0,attack)*(1-smooth(time,release,end));
 
 export async function makeSoldier(options={}) {
   return createOperator({...options,face:options.enemy?null:await loadOperatorHead()});
@@ -121,18 +120,21 @@ export function createOperator({weapon='m4a1',enemy=false,combat=enemy,attachmen
       movement=damp(movement,walk?1:0,11,dt);
       gait+=dt*(4+movement*5);
       const strideTime=gait, breath=Math.sin(time*1.7)*.004;
-      let scan=0,radio=0;
+      let scan=0,radio=0,handTravel=0;
       if(!combat) {
         idleTime+=dt;
         if(!idlePlaying&&idleTime>=idleNext){idleStart=idleTime;idlePlaying=true;}
         if(idlePlaying){
-          const elapsed=idleTime-idleStart, duration=idleAction==='scan'?4.75:3.1;
+          const elapsed=idleTime-idleStart, duration=idleAction==='scan'?4.75:3.78;
           if(idleAction==='scan'){
             const first=smooth(elapsed,0,.85);
             const across=smooth(elapsed,1.48,2.98);
             const settle=smooth(elapsed,3.69,duration);
             scan=scanDirection*(first-2*across+settle);
-          } else radio=envelope(elapsed,1.03,1.99,duration);
+          } else {
+            handTravel=THREE.MathUtils.clamp(Math.min(elapsed/1.32,(duration-elapsed)/1.56),0,1);
+            radio=smooth(handTravel,0,1);
+          }
           if(elapsed>=duration){
             if(idleAction==='scan')scanDirection*=-1;
             idlePlaying=false;idleAction=idleAction==='scan'?'radio':'scan';
@@ -179,7 +181,7 @@ export function createOperator({weapon='m4a1',enemy=false,combat=enemy,attachmen
       }
       headPivot.updateMatrix();
       headMatrix.multiplyMatrices(torso.matrix,headPivot.matrix).multiply(headGroup.matrix);
-      arms.update(gun,torso,{radio,headMatrix,shouldered:combat&&!gun.userData.sidearm});
+      arms.update(gun,torso,{radio:handTravel,headMatrix,shouldered:combat&&!gun.userData.sidearm});
     }
   };
   mergeMeshes(torso,false);
