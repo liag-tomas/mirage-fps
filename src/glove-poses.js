@@ -74,11 +74,15 @@ function digitSurface(points,i) {
     const fold=Math.exp(-((t-.44)**2)/.0015)+Math.exp(-((t-.69)**2)/.0011);
     const crease=1-.075*fold;
     const r=radii[i]*taper*crease*cap;
+    const shading=THREE.MathUtils.smoothstep(t,.02,.30);
     for(let j=0;j<sides;j++){
       const a=j*2*Math.PI/sides, c=Math.cos(a),s=Math.sin(a);
       const w=r*Math.sign(c)*Math.abs(c)**.86,h=r*.86*Math.sign(s)*Math.abs(s)**.84;
       positions.push(center.x+lateral.x*w+depth.x*h,center.y+lateral.y*w+depth.y*h,center.z+lateral.z*w+depth.z*h);
       tint.setRGB(.91,.87,.79).multiplyScalar((.89+.11*c)*(1-.21*fold-.23*THREE.MathUtils.smoothstep(t,.74,.98)));
+      tint.r = THREE.MathUtils.lerp(1, tint.r, shading);
+      tint.g = THREE.MathUtils.lerp(1, tint.g, shading);
+      tint.b = THREE.MathUtils.lerp(1, tint.b, shading);
       colors.push(tint.r,tint.g,tint.b);
       if(row<rings){
         const p=row*sides+j, q=row*sides+(j+1)%sides;

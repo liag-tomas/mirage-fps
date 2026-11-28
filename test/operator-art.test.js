@@ -55,6 +55,49 @@ test('the fitted combat sleeves stay tucked into both gloves throughout a reload
   }
 });
 
+test('lobby cuffs stay inside the glove shells through the radio gesture', () => {
+  const random = Math.random;
+  let actor;
+  Math.random = () => .8;
+  try { actor = createOperator(); }
+  finally { Math.random = random; }
+
+  const {root} = actor;
+  const ray = new THREE.Raycaster();
+  const edge = new THREE.Vector3(), center = new THREE.Vector3(), outside = new THREE.Vector3();
+  const wrist = new THREE.Vector3(), elbow = new THREE.Vector3(), wristAxis = new THREE.Vector3();
+  let elapsed = 0;
+  for (const frame of [0, 151, 196, 268, 315]) {
+    while (elapsed < frame) actor.animate(1 / 60, ++elapsed / 60);
+    root.updateMatrixWorld(true);
+    for (const side of ['Left', 'Right']) {
+      const sleeve = root.getObjectByName(side + ' uniform sleeve');
+      const palm = root.getObjectByName(side + ' palm');
+      const shell = palm.getObjectByName('Glove shell');
+      const positions = sleeve.geometry.getAttribute('position');
+      const uv = sleeve.geometry.getAttribute('uv');
+      assert.ok(shell?.visible && shell.geometry.index, side + ' glove uses its own intact shell');
+      assert.ok(sleeve.geometry.getAttribute('normal').array.every(Number.isFinite));
+      for (let i = 0; i < positions.count; i++) {
+        if (uv.getY(i) !== 1) continue;
+        sleeve.localToWorld(edge.fromBufferAttribute(positions, i));
+        const localY = palm.worldToLocal(center.copy(edge)).y;
+        assert.ok(Math.abs(localY - .035) < .00001);
+        palm.localToWorld(center.set(0, localY, 0));
+        outside.copy(edge).lerp(center, -3);
+        ray.set(outside, center.sub(outside).normalize());
+        const hit = ray.intersectObject(shell, false)[0];
+        assert.ok(hit && hit.distance <= outside.distanceTo(edge) + .0001, side + ' cuff edge is covered by the glove');
+      }
+    }
+    const palm = root.getObjectByName('Right palm');
+    palm.localToWorld(wrist.set(0, .043, .002));
+    root.getObjectByName('Right forearm').getWorldPosition(elbow);
+    wristAxis.set(0, 1, 0).transformDirection(palm.matrixWorld);
+    assert.ok(elbow.sub(wrist).normalize().dot(wristAxis) > .42, 'dominant wrist follows the forearm');
+  }
+});
+
 function surface(gun,object,start,direction){
   const ray=new THREE.Raycaster(new THREE.Vector3(...start).applyMatrix4(gun.matrixWorld),
     new THREE.Vector3(...direction).transformDirection(gun.matrixWorld));

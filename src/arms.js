@@ -35,15 +35,17 @@ export function shape(rings,segments=16,folds=0,closed=false) {
   geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
-  const normals=geometry.getAttribute('normal');
-  const seam=new THREE.Vector3();
-  for(let row=0;row<rings.length;row++) {
+  smoothRingNormals(geometry.getAttribute('normal'), rings.length, segments);
+  return geometry;
+}
+
+function smoothRingNormals(normals, rows, segments, seam = new THREE.Vector3()) {
+  for(let row=0;row<rows;row++) {
     const start=row*(segments+1), end=start+segments;
     seam.set(normals.getX(start)+normals.getX(end),normals.getY(start)+normals.getY(end),normals.getZ(start)+normals.getZ(end)).normalize();
     normals.setXYZ(start,seam.x,seam.y,seam.z);
     normals.setXYZ(end,seam.x,seam.y,seam.z);
   }
-  return geometry;
 }
 
 export function piece(parent,geometry,material,x=0,y=0,z=0) {
@@ -56,7 +58,9 @@ export function piece(parent,geometry,material,x=0,y=0,z=0) {
 }
 
 export function segment(parent,geometry,material) {
-  const mesh=piece(parent,geometry,material), axis=new THREE.Vector3();
+  const mesh=geometry ? piece(parent,geometry,material) : new THREE.Group();
+  if (!geometry) parent.add(mesh);
+  const axis=new THREE.Vector3();
   return {mesh,set(start,end){mesh.position.copy(start);mesh.quaternion.setFromUnitVectors(down,axis.subVectors(end,start).normalize());}};
 }
 
@@ -67,54 +71,94 @@ const elbowGeo=shape([[.055,.038,.039],[.026,.054,.052],[.002,.060,.057],[-.024,
 const cuffGeo=shape([[.019,.039,.039],[.014,.042,.041],[-.010,.040,.038],[-.019,.036,.035]],18,.012,true);
 const wristOffset=new THREE.Vector3(0,.043,.002);
 
-function glove(parent, side, cloth, guard, view) {
+const shapedPalmBands = [[.060,.019,.016],[.050,.022,.018],[.039,.026,.019],[.030,.030,.021],
+  [.010,.038,.019],[-.008,.038,.019],[-.019,.036,.019],[-.028,.033,.017],[-.036,.028,.015]];
+
+function fittedPalm(hand, cloth) {
+  const segments = 24;
+  const geometry = shape(shapedPalmBands, segments, .012, true);
+  const material = cloth.clone();
+  material.vertexColors = true;
+  const positions = geometry.getAttribute('position');
+  const colors = new Float32Array(positions.count * 3);
+  for (let i = 0; i < positions.count; i++) {
+    const y = positions.getY(i), z = positions.getZ(i);
+    const back = THREE.MathUtils.smoothstep(z, .005, .019);
+    const reinforcement = back * Math.exp(-(((y + .014) / .020) ** 2));
+    const stitching = back * Math.exp(-(((y - .031) / .003) ** 2));
+    positions.setZ(i, z + reinforcement * .0035);
+    const tone = 1 - reinforcement * .19 - stitching * .12;
+    colors.set([tone, tone, tone], i * 3);
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geometry.computeVertexNormals();
+  smoothRingNormals(geometry.getAttribute('normal'), shapedPalmBands.length, segments);
+  const palm = piece(hand, geometry, material);
+  palm.name = 'Glove shell';
+}
+
+function glove(parent, side, cloth, guard, fitted) {
   const hand=new THREE.Group();
   parent.add(hand);
   hand.name=side===1?'Right palm':'Left palm';
-  const leather=mat('#5c584a',.85), knuckle=mat('#59584b',.78);
-  piece(hand,shape([[.049,.022,.019],[.030,.030,.021],[.010,.038,.019],
-    [-.019,.036,.019],[-.034,.030,.016]],18,.012,true),cloth);
-  if (!view) piece(hand,shape([[.051,.025,.020],[.042,.027,.022],[.029,.029,.021]],16,.014,true),guard);
-  const cinch=piece(hand,new RoundedBoxGeometry(.040,.009,.004,2,.0018),leather,0,.034,.020);
-  cinch.rotation.z=side*.12;
+  const leather=mat('#5c584a',.90);
+  if (!fitted) {
+    piece(hand,shape([[.049,.022,.019],[.030,.030,.021],[.010,.038,.019],
+      [-.019,.036,.019],[-.034,.030,.016]],18,.012,true),cloth);
+    piece(hand,shape([[.051,.025,.020],[.042,.027,.022],[.029,.029,.021]],16,.014,true),guard);
+    const cinch=piece(hand,new RoundedBoxGeometry(.040,.009,.004,2,.0018),leather,0,.034,.020);
+    cinch.rotation.z=side*.12;
+    const knuckle=mat('#59584b',.78);
+    for(let i=0;i<4;i++) {
+      const x=.025-i*.0165, surface=.019*Math.sqrt(1-(x/.036)**2);
+      const pad=piece(hand,new RoundedBoxGeometry(.0135,.017,.0042,3,.002),knuckle,x,-.016,surface);
+      pad.rotation.set(.10,x*13,-x*3);
+    }
+  }
   if(side===-1)piece(hand,shape([[.031,.013,.003],[.021,.024,.008],[.006,.027,.008],
     [-.014,.024,.006],[-.025,.013,.002]],18,.009,true),leather,0,0,-.017);
   const thumbWeb=piece(hand,shape([[.022,.007,.005],[.015,.014,.011],[.002,.016,.013],
-    [-.014,.013,.010],[-.023,.005,.004]],16,.009,true),cloth,.020,.007,-.006);
+    [-.014,.013,.010],[-.023,.005,.004]],16,.009,true),cloth,fitted ? .017 : .020,.007,-.006);
   thumbWeb.rotation.z=-.28;
-  for(let i=0;i<4;i++) {
-    const x=.025-i*.0165, surface=.019*Math.sqrt(1-(x/.036)**2);
-    const pad=piece(hand,new RoundedBoxGeometry(.0135,.017,.0042,3,.002),knuckle,x,-.016,surface);
-    pad.rotation.set(.10,x*13,-x*3);
-  }
   mergeMeshes(hand);
+  if (fitted) fittedPalm(hand, cloth);
   return {hand,setFingerPose:addGloveDigits(hand,side,cloth)};
 }
 
 const upperSleeveBands = [[0,.062,.059],[.22,.074,.068],[.53,.069,.064],[.74,.063,.059],[.86,.059,.056]];
+const uniformShoulderBands = [[-.145,.022,.022],[-.079,.049,.047],[0,.065,.061],
+  [.23,.074,.068],[.53,.069,.064],[.69,.064,.059],[.77,.060,.055]];
 const elbowSleeveBands = [[.31,.058,.054],[.62,.060,.055],[.84,.059,.052]];
-const forearmSleeveBands = [[.17,.057,.052],[.34,.054,.049],[.53,.047,.043],[.69,.039,.036],[.81,.032,.030],[.89,.028,.026]];
+const forearmSleeveBands = [[.17,.057,.052],[.34,.054,.049],[.53,.047,.043],[.69,.039,.036]];
+const uniformForearmBands = [[.24,.057,.052],[.39,.053,.048],[.54,.047,.043],[.68,.041,.037]];
+const wristBands = [[.25,.038,.034],[.48,.034,.030],[.70,.031,.027],[.88,.028,.024],[1,.026,.022]];
 // Coordinates on the glove's wrist, with the last ring tucked under its edge.
-const cuffBands = [[.065,.031,.028],[.054,.029,.025],[.044,.026,.022],[.035,.026,.021]];
+const cuffBands = [[.044,.025,.021],[.035,.023,.016]];
 
-function firstPersonSleeve(parent, uniform, cuffMaterial, label) {
+function fittedSleeve(parent, uniform, cuffMaterial, label, view) {
   const sides = 20;
-  const bands = [...upperSleeveBands, ...elbowSleeveBands, ...forearmSleeveBands, ...cuffBands];
+  const shoulders = view ? upperSleeveBands : uniformShoulderBands;
+  const forearms = view ? forearmSleeveBands : uniformForearmBands;
+  const bands = [...shoulders, ...elbowSleeveBands, ...forearms, ...wristBands, ...cuffBands];
   const geometry = shape(bands.map(([,width,depth],i) => [-i,width,depth]), sides, .024);
   const position = geometry.getAttribute('position').setUsage(THREE.DynamicDrawUsage);
   const normal = geometry.getAttribute('normal').setUsage(THREE.DynamicDrawUsage);
   const profile = position.clone();
-  const cuffIndex = (bands.length - cuffBands.length) * sides * 6;
-  geometry.addGroup(0, cuffIndex, 0);
-  geometry.addGroup(cuffIndex, geometry.index.count - cuffIndex, 1);
-  const mesh = piece(parent, geometry, [uniform, cuffMaterial]);
-  mesh.name = label + ' combat sleeve';
+  if (view) {
+    const cuffIndex = (bands.length - cuffBands.length - 1) * sides * 6;
+    geometry.addGroup(0, cuffIndex, 0);
+    geometry.addGroup(cuffIndex, geometry.index.count - cuffIndex, 1);
+  }
+  const mesh = piece(parent, geometry, view ? [uniform, cuffMaterial] : uniform);
+  mesh.name = label + (view ? ' combat sleeve' : ' uniform sleeve');
   mesh.frustumCulled = false;
 
   const center = new THREE.Vector3(), point = new THREE.Vector3(), axis = new THREE.Vector3();
   const bendStart = new THREE.Vector3(), bendEnd = new THREE.Vector3();
   const upper = new THREE.Quaternion(), lower = new THREE.Quaternion(), bend = new THREE.Quaternion();
-  const direction = new THREE.Quaternion();
+  const direction = new THREE.Quaternion(), wristTilt = new THREE.Quaternion();
+  const wristCurve = new THREE.CubicBezierCurve3();
+  const ringAxis = new THREE.Vector3();
   let row;
   function placeRing(rotation, scale = 1) {
     const first = row++ * (sides + 1);
@@ -129,23 +173,35 @@ function firstPersonSleeve(parent, uniform, cuffMaterial, label) {
     upper.setFromUnitVectors(down, axis.subVectors(elbow, shoulder).normalize());
     lower.setFromUnitVectors(down, axis.subVectors(wrist, elbow).normalize());
     bend.slerpQuaternions(upper, lower, .5);
-    for (const [t] of upperSleeveBands) {
+    for (const [t] of shoulders) {
       center.lerpVectors(shoulder, elbow, t);
       direction.slerpQuaternions(upper, bend, THREE.MathUtils.smoothstep(t, .60, 1));
       placeRing(direction);
     }
     bendStart.copy(center);
-    bendEnd.lerpVectors(elbow, wrist, forearmSleeveBands[0][0]);
+    bendEnd.lerpVectors(elbow, wrist, forearms[0][0]);
     for (const [t] of elbowSleeveBands) {
       center.copy(bendStart).multiplyScalar((1-t)**2).addScaledVector(elbow, 2*t*(1-t)).addScaledVector(bendEnd, t*t);
       direction.slerpQuaternions(upper, lower, t);
       placeRing(direction);
     }
-    for (const [t] of forearmSleeveBands) {
+    for (const [t] of forearms) {
       center.lerpVectors(elbow, wrist, t);
       direction.slerpQuaternions(bend, lower, THREE.MathUtils.smoothstep(t, 0, .38));
-      direction.slerp(gloveRotation, THREE.MathUtils.smoothstep(t, .67, 1));
       placeRing(direction);
+    }
+    wristCurve.v0.copy(center);
+    wristCurve.v1.set(0, -.035, 0).applyQuaternion(lower).add(center);
+    wristCurve.v2.set(0, .077 * handScale, wristOffset.z * handScale).applyQuaternion(gloveRotation).add(palm);
+    wristCurve.v3.set(0, .053 * handScale, wristOffset.z * handScale).applyQuaternion(gloveRotation).add(palm);
+    for (const [t] of wristBands) {
+      wristCurve.getPoint(t, center);
+      wristCurve.getPoint(t - .001, axis).sub(center).negate().normalize();
+      direction.slerpQuaternions(lower, gloveRotation, t);
+      ringAxis.copy(down).applyQuaternion(direction);
+      wristTilt.setFromUnitVectors(ringAxis, axis);
+      direction.premultiply(wristTilt);
+      placeRing(direction, THREE.MathUtils.lerp(1, handScale, t));
     }
     for (const [y] of cuffBands) {
       center.set(0, y * handScale, wristOffset.z * handScale).applyQuaternion(gloveRotation).add(palm);
@@ -153,12 +209,7 @@ function firstPersonSleeve(parent, uniform, cuffMaterial, label) {
     }
     position.needsUpdate = true;
     geometry.computeVertexNormals();
-    for (let i = 0; i < position.count; i += sides + 1) {
-      const last = i + sides;
-      point.set(normal.getX(i) + normal.getX(last), normal.getY(i) + normal.getY(last), normal.getZ(i) + normal.getZ(last)).normalize();
-      normal.setXYZ(i, point.x, point.y, point.z);
-      normal.setXYZ(last, point.x, point.y, point.z);
-    }
+    smoothRingNormals(normal, bands.length, sides, point);
   };
 }
 
@@ -177,12 +228,16 @@ const ease=THREE.MathUtils.smootherstep;
 
 export function createArmRig(parent, {uniform,webbing,vest}, view=false, articulated=true) {
   const guardMaterial=mat('#514f40',.94);
+  const detailed = view || articulated;
   const arms=[1,-1].map(side=>{
-    const {hand,setFingerPose}=glove(parent,side,webbing,vest,view);
+    const {hand,setFingerPose}=glove(parent,side,webbing,vest,detailed);
     const label=side===1?'Right':'Left';
-    if (view) return {side,hand,setFingerPose,viewSleeve:firstPersonSleeve(parent,uniform,guardMaterial,label)};
-    const upper=segment(parent,sleeveGeo,uniform),fore=segment(parent,forearmGeo,uniform);
-    const bendCover=piece(parent,elbowGeo,uniform), cuff=piece(parent,cuffGeo,guardMaterial);
+    const sleeve = detailed ? fittedSleeve(parent,uniform,guardMaterial,label,view) : null;
+    if (view) return {side,hand,setFingerPose,sleeve};
+    const upper=segment(parent,detailed ? null : sleeveGeo,uniform);
+    const fore=segment(parent,detailed ? null : forearmGeo,uniform);
+    const bendCover = detailed ? null : piece(parent,elbowGeo,uniform);
+    const cuff = detailed ? null : piece(parent,cuffGeo,guardMaterial);
     upper.mesh.name=label+' upper arm';
     fore.mesh.name=label+' forearm';
     if(articulated) {
@@ -194,7 +249,7 @@ export function createArmRig(parent, {uniform,webbing,vest}, view=false, articul
       for(const y of [-.020,-.008,.004])box(sleevePocket,webbing,outside*.018,y,.007,.003,.002,.036);
       mergeMeshes(sleevePocket);
     }
-    return {side,upper,fore,bendCover,cuff,hand,setFingerPose};
+    return {side,upper,fore,bendCover,cuff,hand,setFingerPose,sleeve};
   });
   if(view) parent.traverse(mesh=>{if(mesh.isMesh){mesh.castShadow=false;mesh.receiveShadow=false;}});
   const shoulder=new THREE.Vector3(), wrist=new THREE.Vector3(), palm=new THREE.Vector3(), elbow=new THREE.Vector3();
@@ -222,7 +277,7 @@ export function createArmRig(parent, {uniform,webbing,vest}, view=false, articul
     update(gun,body,{radio=0,headMatrix=null,reloadHand=null,shouldered=false,combat=false}={}) {
       gun.updateMatrix();
       const handScale=gun.scale.x;
-      for(const {side,upper,fore,bendCover,cuff,hand,setFingerPose,viewSleeve} of arms) {
+      for(const {side,upper,fore,bendCover,cuff,hand,setFingerPose,sleeve} of arms) {
         const dominant=side===1;
         palm.copy(dominant?gun.userData.rightGrip:gun.userData.leftGrip).applyMatrix4(gun.matrix);
         let grip=cradle;
@@ -267,6 +322,7 @@ export function createArmRig(parent, {uniform,webbing,vest}, view=false, articul
             pole.x -= .06 * gripWeight;
             pole.z -= .20 * gripWeight;
           }
+          if (dominant && !combat && !gun.userData.sidearm) pole.set(-.63,-.54,.30);
           pole.applyQuaternion(body.quaternion);
         }
         if (!dominant && reloadHand) {
@@ -286,11 +342,13 @@ export function createArmRig(parent, {uniform,webbing,vest}, view=false, articul
           handRotation.slerp(wristSwing,wristFollow);
           locateElbow(handScale,false);
         }
-        if (viewSleeve) {
-          viewSleeve(shoulder, elbow, wrist, palm, handRotation, handScale);
-        } else {
+        if (upper) {
           upper.set(shoulder,elbow);upper.mesh.scale.y=elbow.distanceTo(shoulder)/upperLength;
           fore.set(elbow,wrist);fore.mesh.scale.y=wrist.distanceTo(elbow)/lowerLength;
+        }
+        if (sleeve) {
+          if (parent.visible) sleeve(shoulder, elbow, wrist, palm, handRotation, handScale);
+        } else {
           bendCover.position.copy(elbow);
           bendCover.quaternion.copy(upper.mesh.quaternion).slerp(fore.mesh.quaternion,.5);
           cuff.position.copy(wrist).lerp(elbow,.048);
