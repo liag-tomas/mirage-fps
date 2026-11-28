@@ -1,8 +1,10 @@
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { THREE, mat, box, cylinder, textTexture, mergeMeshes, disposeWeapon, damp } from './rendering.js';
 import { makeWeapon, weaponAppearanceKey } from './weapons.js';
 import { createArmRig, piece, segment, shape } from './arms.js';
 import { loadOperatorHead } from './face.js';
 import { dressHead, dressCarrier } from './operator-gear.js';
+import { createLobbyTrousers, dressLobbyBoot } from './operator-lower-body.js';
 
 let textures, enemyHeadgear;
 function clothTextures(){
@@ -79,15 +81,26 @@ export function createOperator({weapon='m4a1',enemy=false,combat=enemy,attachmen
     if(enemy)enemyHeadgear=gear;
   }
   if(face)piece(headGroup,face.geometry,face.material).receiveShadow=false;
-  // Human legs are built with multiple shaped cross sections for fabric folds.
-  const upperLegGeo=shape([[0,.102,.10],[-.08,.11,.103],[-.23,.096,.087],[-.34,.077,.077],[-.43,.072,.069]],14,.04);
-  const lowerLegGeo=shape([[0,.073,.075],[-.07,.077,.075],[-.20,.069,.065],[-.31,.058,.057],[-.39,.055,.052]],14,.045);
+  const trousers = !combat && !enemy ? createLobbyTrousers(root, uniform) : null;
+  const upperLegGeo=trousers ? null : shape([[0,.102,.10],[-.08,.11,.103],[-.23,.096,.087],[-.34,.077,.077],[-.43,.072,.069]],14,.04);
+  const lowerLegGeo=trousers ? null : shape([[0,.073,.075],[-.07,.077,.075],[-.20,.069,.065],[-.31,.058,.057],[-.39,.055,.052]],14,.045);
+  const cargoGeometry = trousers ? new RoundedBoxGeometry(.069, .151, .116, 2, .015) : null;
+  if (cargoGeometry) {
+    const uv = cargoGeometry.getAttribute('uv');
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, .35 + uv.getX(i) * .27, .24 + uv.getY(i) * .29);
+  }
   const legs=[];
   for(const side of[-1,1]){
-    const thigh=segment(root,upperLegGeo,uniform),shin=segment(root,lowerLegGeo,uniform),boot=new THREE.Group();root.add(boot);
-    const foot=piece(boot,shape([[0,.065,.118,.026],[.035,.071,.13,.025],[.09,.064,.106,.005],[.16,.055,.06,-.022]],16,.025),black);foot.position.y=-.015;
-    box(boot,webbing,0,.025,.028,.134,.025,.252);for(let n=0;n<4;n++)box(boot,edge,0,.099,-.006+n*.018,.052,.007,.006);
-    const cargo=box(root,uniform,0,0,0,.075,.17,.13),knee=box(root,webbing,0,0,0,.12,.14,.032),kneeInset=box(root,vest,0,0,0,.089,.10,.021);
+    const thigh=upperLegGeo && segment(root,upperLegGeo,uniform),shin=lowerLegGeo && segment(root,lowerLegGeo,uniform);
+    const boot=new THREE.Group();root.add(boot);
+    if (trousers) {
+      dressLobbyBoot(boot, side);
+    } else {
+      const foot=piece(boot,shape([[0,.065,.118,.026],[.035,.071,.13,.025],[.09,.064,.106,.005],[.16,.055,.06,-.022]],16,.025),black);foot.position.y=-.015;
+      box(boot,webbing,0,.025,.028,.134,.025,.252);for(let n=0;n<4;n++)box(boot,edge,0,.099,-.006+n*.018,.052,.007,.006);
+    }
+    const cargo=cargoGeometry ? piece(root,cargoGeometry,uniform) : box(root,uniform,0,0,0,.075,.17,.13);
+    const knee=box(root,webbing,0,0,0,.12,.14,.032),kneeInset=box(root,vest,0,0,0,.089,.10,.021);
     const holster=new THREE.Group();root.add(holster);
     if(side===-1&&!enemy){
       box(holster,webbing,-.071,-.008,.024,.078,.124,.124);
@@ -171,14 +184,21 @@ export function createOperator({weapon='m4a1',enemy=false,combat=enemy,attachmen
         hip.set(l.side*.112+shift,.88+breath-drop,-duck*.14);
         ankle.set(l.side*(.162-.035*movement),.075+raise,stride+(l.side<0?-.05:.105));
         kneePoint.copy(hip).lerp(ankle,.53);kneePoint.z+=.054+duck*.26+Math.abs(stride)*.17;
-        l.thigh.set(hip,kneePoint);l.thigh.mesh.scale.y=hip.distanceTo(kneePoint)/.42;
-        l.shin.set(kneePoint,ankle);l.shin.mesh.scale.y=kneePoint.distanceTo(ankle)/.39;
         l.boot.position.copy(ankle);l.boot.position.y-=.06;l.boot.rotation.set(-stride*.48,l.side*.15,0);
-        l.cargo.position.copy(hip).lerp(kneePoint,.43);l.cargo.position.x+=l.side*.092;l.cargo.quaternion.copy(l.thigh.mesh.quaternion);
-        l.holster.position.copy(hip).lerp(kneePoint,.35);l.holster.quaternion.copy(l.thigh.mesh.quaternion);
+        let thighRotation;
+        if (trousers) {
+          thighRotation = trousers.poseLeg(l.side, hip, kneePoint, l.boot);
+        } else {
+          l.thigh.set(hip,kneePoint);l.thigh.mesh.scale.y=hip.distanceTo(kneePoint)/.42;
+          l.shin.set(kneePoint,ankle);l.shin.mesh.scale.y=kneePoint.distanceTo(ankle)/.39;
+          thighRotation = l.thigh.mesh.quaternion;
+        }
+        l.cargo.position.copy(hip).lerp(kneePoint,.43);l.cargo.position.x+=l.side*.092;l.cargo.quaternion.copy(thighRotation);
+        l.holster.position.copy(hip).lerp(kneePoint,.35);l.holster.quaternion.copy(thighRotation);
         l.knee.position.copy(kneePoint);l.knee.position.z+=.069;l.knee.position.y+=.015;
         l.kneeInset.position.copy(l.knee.position);l.kneeInset.position.z+=.018;
       }
+      trousers?.poseWaist(torso.matrix, shift, breath - drop, -duck * .14);
       headPivot.updateMatrix();
       headMatrix.multiplyMatrices(torso.matrix,headPivot.matrix).multiply(headGroup.matrix);
       arms.update(gun,torso,{radio:handTravel,headMatrix,shouldered:combat&&!gun.userData.sidearm,combat});
