@@ -181,7 +181,7 @@ export function createOperator({weapon='m4a1',enemy=false,combat=enemy,attachmen
       }
       headPivot.updateMatrix();
       headMatrix.multiplyMatrices(torso.matrix,headPivot.matrix).multiply(headGroup.matrix);
-      arms.update(gun,torso,{radio:handTravel,headMatrix,shouldered:combat&&!gun.userData.sidearm});
+      arms.update(gun,torso,{radio:handTravel,headMatrix,shouldered:combat&&!gun.userData.sidearm,combat});
     }
   };
   mergeMeshes(torso,false);

@@ -148,7 +148,7 @@ export function createArmRig(parent, {uniform,webbing,vest}, view=false, articul
       .addScaledVector(elbowPlane,Math.sqrt(Math.max(0,upperLength**2-pivot**2)));
   }
   return {
-    update(gun,body,{radio=0,headMatrix=null,reload=0,shouldered=false}={}) {
+    update(gun,body,{radio=0,headMatrix=null,reload=0,shouldered=false,combat=false}={}) {
       gun.updateMatrix();
       const handScale=gun.scale.x;
       for(const {side,upper,fore,bendCover,cuff,hand,setFingerPose} of arms) {
@@ -196,6 +196,12 @@ export function createArmRig(parent, {uniform,webbing,vest}, view=false, articul
             press=ease(radio,.70,.97);
             wristFollow=.68*ease(radio,.045,.28)*(1-ease(radio,.74,.98));
             pole.set(.35-.11*travel,-.92+.10*travel,.23+.53*travel+.53*ease(travel,.48,1));
+          }
+          if (!dominant && !combat && !gun.userData.sidearm) {
+            // Ease into the radio pose as the support hand lets go.
+            const gripWeight = 1 - release;
+            pole.x -= .06 * gripWeight;
+            pole.z -= .20 * gripWeight;
           }
           pole.applyQuaternion(body.quaternion);
         }
