@@ -3,12 +3,57 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createOperator, createFirstPersonArms } from '../src/human.js';
 import { makeWeapon } from '../src/weapons.js';
+import { createMagazineAnimation, poseViewWeapon } from '../src/combat-view.js';
 
 const canvasContext=new Proxy({}, {get:(obj,key)=>obj[key]||(()=>{})});
 globalThis.document={createElement:()=>({getContext:()=>canvasContext})};
 
 const tipOf=(digit,target=new THREE.Vector3())=>
   digit.getVertexPosition(digit.geometry.getAttribute('position').count-1,target);
+
+test('iron sights and magnified optics contain no red-dot reticle', () => {
+  const reticle = (id, optic) => {
+    const names = [];
+    makeWeapon(id,{optic}).traverse(object => {
+      const name = object.material?.name;
+      if (['Red-dot reticle','Scope crosshair','Holographic ring'].includes(name)) names.push(name);
+    });
+    return names;
+  };
+  assert.deepEqual(reticle('m4a1',0), []);
+  assert.deepEqual(reticle('m1911',0), []);
+  assert.deepEqual(reticle('m4a1',1), ['Red-dot reticle']);
+  assert.deepEqual(reticle('m4a1',2), ['Scope crosshair']);
+  assert.deepEqual(reticle('mk14',0), ['Scope crosshair']);
+  assert.deepEqual(reticle('m4a1',3), ['Holographic ring']);
+});
+
+test('the fitted combat sleeves stay tucked into both gloves throughout a reload', () => {
+  const root = new THREE.Group(), arms = new THREE.Group(), gun = makeWeapon('m4a1');
+  gun.scale.setScalar(.79);
+  root.add(arms, gun);
+  const rig = createFirstPersonArms(arms);
+  const magazine = createMagazineAnimation(gun);
+  const point = new THREE.Vector3();
+  for (const reload of [0,.33,.48,.62,.76,.93,1]) {
+    poseViewWeapon(gun,{aim:0,bob:0,bobScale:0,turnX:0,turnY:0,kick:0,reload,switching:0,aspect:16/9});
+    rig.update(gun, undefined, {reloadHand:magazine(reload)});
+    root.updateMatrixWorld(true);
+    for (const side of ['Left', 'Right']) {
+      const sleeve = arms.getObjectByName(side + ' combat sleeve');
+      const palm = arms.getObjectByName(side + ' palm');
+      const positions = sleeve.geometry.getAttribute('position');
+      const uv = sleeve.geometry.getAttribute('uv');
+      assert.ok(sleeve.geometry.getAttribute('normal').array.every(Number.isFinite));
+      for (let i = 0; i < positions.count; i++) {
+        if (uv.getY(i) !== 1) continue;
+        palm.worldToLocal(sleeve.localToWorld(point.fromBufferAttribute(positions, i)));
+        assert.ok(Math.abs(point.y - .035) < .00001);
+        assert.ok(Math.abs(point.x) < .028 && Math.abs(point.z) < .025);
+      }
+    }
+  }
+});
 
 function surface(gun,object,start,direction){
   const ray=new THREE.Raycaster(new THREE.Vector3(...start).applyMatrix4(gun.matrixWorld),

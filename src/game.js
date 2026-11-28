@@ -2,7 +2,7 @@ import { THREE, WORLD_FAR, clamp, damp, disposeWeapon } from './rendering.js';
 import { makeWeapon } from './weapons.js';
 import { createFirstPersonArms, makeSoldier } from './human.js';
 import { LOCATIONS, ENEMY_SPAWNS, terrainHeight, createCivilian } from './world.js';
-import { createMagazineAnimation, poseViewWeapon, VIEW_WEAPON_FOV } from './combat-view.js';
+import { createMagazineAnimation, poseViewWeapon, VIEW_WEAPON_FOV, VIEW_WEAPON_NEAR } from './combat-view.js';
 
 export const WEAPON_DATA = {
   m4a1: { name:'M4A1', type:'突击步枪', damage:34, rpm:720, mag:30, reserve:180, recoil:.014, spread:.012, reload:2.05, range:180, price:0, color:'#8d987b' },
@@ -13,6 +13,8 @@ export const WEAPON_DATA = {
 };
 const tempV = new THREE.Vector3(), raycaster = new THREE.Raycaster();
 const HIT_SHAKE_DURATION = .32;
+const HOSTAGE_HEALTH = 50;
+const ENEMY_SHOT_REACH = 72;
 const clockText = t => `${Math.floor(t/60).toString().padStart(2,'0')}:${Math.floor(t%60).toString().padStart(2,'0')}`;
 const setText = (id,v) => {const el=document.getElementById(id);if(el&&el.textContent!==String(v))el.textContent=v;};
 
@@ -23,7 +25,7 @@ export class Game {
     this.viewScene = new THREE.Scene();
     this.viewScene.environment = this.scene.environment;
     this.viewScene.environmentIntensity = this.scene.environmentIntensity;
-    this.viewCamera = new THREE.PerspectiveCamera(VIEW_WEAPON_FOV, this.camera.aspect, .024, 8);
+    this.viewCamera = new THREE.PerspectiveCamera(VIEW_WEAPON_FOV, this.camera.aspect, VIEW_WEAPON_NEAR, 8);
     const viewKey = new THREE.DirectionalLight('#ffe3b7', 3.0);
     viewKey.position.set(-3, 5, 1);
     this.viewScene.add(viewKey, new THREE.HemisphereLight('#d3dbd4', '#71634a', 2.0));
@@ -77,7 +79,7 @@ export class Game {
     this.ammo={};for(const id of[this.primary,'m1911'])this.ammo[id]={loaded:WEAPON_DATA[id].mag,reserve:WEAPON_DATA[id].reserve};
     this.weaponId=this.primary;this.equip(this.primary,true);this.keys.clear();
     this.enemies.forEach((e,i)=>{e.hp=100;e.alive=true;e.alert=false;e.root.visible=true;e.root.position.copy(e.spawn);e.root.rotation.set(0,i*.7,0);e.corpseTimer=0;e.fireTimer=1+i*.18;});
-    this.civilians.forEach((c,i)=>{c.rescued=false;c.root.visible=true;c.root.position.set(-28+i*2.1,0,-35+(i%2)*1.2);c.root.rotation.set(0,0,0);});
+    this.civilians.forEach((c,i)=>{c.hp=HOSTAGE_HEALTH;c.rescued=false;c.root.visible=true;c.root.position.set(-28+i*2.1,0,-35+(i%2)*1.2);c.root.rotation.set(0,0,0);});
     this.effects.forEach(e=>this.scene.remove(e.mesh));this.effects=[];
     this.dynamic.visible=true;this.avatar.root.visible=false;this.camera.visible=true;this.world.scene.fog.color.set('#c6c4ab');this.world.scene.fog.density=.0038;
     if(this.world.sun){const shadow=this.world.sun.shadow.camera;Object.assign(shadow,{left:-80,right:80,top:80,bottom:-80});shadow.updateProjectionMatrix();}
@@ -164,8 +166,44 @@ export class Game {
   }
   clearPath(a,b){
     const delta=b.clone().sub(a),dist=delta.length();if(dist<.1)return true;
-    raycaster.set(a,delta.divideScalar(dist));raycaster.far=dist;
-    return !raycaster.intersectObjects(this.world.solids,false).some(h=>h.distance<dist-.25&&h.distance>.2);
+    const wall = this.coverImpact(a, delta.divideScalar(dist), dist);
+    return !wall || wall.distance >= dist - .25;
+  }
+  coverImpact(origin, direction, distance) {
+    raycaster.set(origin, direction);
+    raycaster.far = distance;
+    return raycaster.intersectObjects(this.world.solids, false).find(hit => hit.distance > .2);
+  }
+  firstHostageHit(ray, range) {
+    let nearest;
+    const head = new THREE.Sphere(new THREE.Vector3(), .145);
+    const body = new THREE.Box3();
+    for (const hostage of this.civilians) {
+      if (hostage.hp <= 0 || !hostage.root.visible) continue;
+      const center = hostage.root.position;
+      head.center.copy(center).y += 1.65;
+      body.min.copy(center).add(new THREE.Vector3(-.24, .07, -.15));
+      body.max.copy(center).add(new THREE.Vector3(.24, 1.47, .22));
+      const headPoint = ray.intersectSphere(head, new THREE.Vector3());
+      const bodyPoint = ray.intersectBox(body, new THREE.Vector3());
+      for (const [point, headshot] of [[headPoint, true], [bodyPoint, false]]) {
+        if (!point) continue;
+        const distance = point.distanceTo(ray.origin);
+        if (distance >= range) continue;
+        range = distance;
+        nearest = { hostage, point, distance, headshot };
+      }
+    }
+    return nearest;
+  }
+  hurtHostage(hit, damage, crossfire = false) {
+    const { hostage, headshot } = hit;
+    hostage.hp = Math.max(0, hostage.hp - damage * (headshot ? 3.5 : 1));
+    if (hostage.hp > 0) {
+      this.callbacks.notify('人质受伤 · 注意交火方向');
+      return;
+    }
+    this.finish(false, crossfire ? '人质在敌方交火中身亡' : '人质被己方误击身亡');
   }
   blocked(x,z,bottom,height=.0){
     const r=.29;
@@ -226,6 +264,7 @@ export class Game {
     this.avatar.animate(dt,time,moving,crouch,{aim,pitch:this.pitch+this.recoil,kick:this.weaponKick,
       reload:Math.sin(reloadProgress*Math.PI),reloadProgress});
     if(this.firing&&(this.data.automatic!==false||this.triggerPressed)&&this.shotTimer<=0&&!this.reloadTimer&&!this.switchTimer)this.shoot();
+    if (!this.running) return;
     const justFired=this.elapsed-this.lastShot<.045;
     for(const gun of [this.weapon,this.avatar.gun]) if(gun){
       const {flash,flashLight}=gun.userData;flash.visible=justFired;flash.rotation.z=Math.random()*6;
@@ -234,6 +273,7 @@ export class Game {
     this.worldFlash.intensity = justFired && !this.thirdPerson ? this.weapon.userData.flashLight.intensity : 0;
     if (this.worldFlash.intensity) this.visibleMuzzle(this.weapon, this.worldFlash.position);
     this.updateEnemies(dt,time);
+    if (!this.running) return;
     this.updateCameraProjection();
     this.updateInteraction(dt);
     if(this.bombPlanted){this.bombTimer-=dt;setText('bomb-timer',clockText(this.bombTimer));if(this.bombTimer<=0){this.finish(false,'未能在爆破前撤离');return;}}
@@ -291,8 +331,8 @@ export class Game {
     const spread=this.data.spread*(this.ads?.12:1)*(this.player.velocity.length()>.5?1.7:1)*(1-(mods.grip||0)*.12);
     const euler=new THREE.Euler(this.pitch+(Math.random()-.5)*spread,this.yaw+(Math.random()-.5)*spread,0,'YXZ');
     const direction=new THREE.Vector3(0,0,-1).applyEuler(euler).normalize();
-    const ray=new THREE.Ray(origin,direction);raycaster.set(origin,direction);raycaster.far=this.data.range;
-    const hitWorld=raycaster.intersectObjects(this.world.solids,false).find(h=>h.distance>.2);
+    const ray=new THREE.Ray(origin,direction);
+    const hitWorld=this.coverImpact(origin,direction,this.data.range);
     let closest=hitWorld?.distance||this.data.range,target=null,headshot=false,impact=origin.clone().addScaledVector(direction,closest);
     for(const enemy of this.enemies){
       if(!enemy.alive)continue;
@@ -303,8 +343,14 @@ export class Game {
       const bodyHit=ray.intersectBox(bodyBox,new THREE.Vector3());
       for(const [point,isHead]of[[headHit,true],[bodyHit,false]])if(point){const distance=point.distanceTo(origin);if(distance<closest){closest=distance;target=enemy;headshot=isHead;impact.copy(point);}}
     }
-    if(target){
-      this.stats.hits++;const falloff=Math.max(.55,1-closest/(this.data.range*1.8));target.hp-=this.data.damage*(headshot?3.5:1)*falloff;target.alert=true;
+    const hostage = this.firstHostageHit(ray, closest);
+    const falloff = Math.max(.55, 1 - (hostage?.distance ?? closest) / (this.data.range * 1.8));
+    if (hostage) {
+      impact.copy(hostage.point);
+      this.hurtHostage(hostage, this.data.damage * falloff);
+      if (!this.running) return;
+    } else if(target){
+      this.stats.hits++;target.hp-=this.data.damage*(headshot?3.5:1)*falloff;target.alert=true;
       this.audio.hit(headshot);const hm=document.getElementById('hitmarker');if(hm){hm.className=`hitmarker ${headshot?'headshot':''} show`;clearTimeout(this.hitTimeout);this.hitTimeout=setTimeout(()=>hm.classList.remove('show'),180);}
       this.impact(impact,'#d6b47f',5);
       if(target.hp<=0)this.kill(target,headshot,closest);
@@ -351,15 +397,8 @@ export class Game {
         if(e.canSee&&e.fireTimer<=0){
           e.fireTimer=1.3+Math.random()*.8;e.soldier.gun.userData.flash.visible=true;e.flashTimer=.07;
           const chance=clamp(.65-distance*.006,.12,.7)*(this.stance==='蹲伏'?.7:1);
-          const hitRoll = Math.random();
-          const hit = hitRoll < chance;
-          const headshot = hitRoll < chance * .16;
-          if (hit) this.damage(4 + Math.random() * 4, headshot);
-          const start=enemyEye.clone().add(new THREE.Vector3(0,-.15,0));
-          const end = eye.clone();
-          end.x += (Math.random() - .5) * (hit ? .18 : 1.6);
-          end.y += hit ? (headshot ? -.04 : -this.player.height * .26) : (Math.random() - .5) * .8;
-          const mesh=new THREE.Line(new THREE.BufferGeometry().setFromPoints([start,end]),new THREE.LineBasicMaterial({color:'#f0c48d',transparent:true,opacity:.35}));this.scene.add(mesh);this.effects.push({mesh,life:.08,total:.08});
+          this.enemyShot(enemyEye, eye, chance);
+          if (!this.running) return;
           if(distance<45)this.audio.tone(75,.055,'triangle',.05,30);
         }
       }else{
@@ -368,6 +407,32 @@ export class Game {
       }
       e.soldier.animate(dt,time+e.phase,walking,false,{aim:e.alert&&e.canSee?.8:0,kick:Math.max(0,e.flashTimer||0)*.7});if(e.flashTimer>0){e.flashTimer-=dt;e.soldier.gun.userData.flash.visible=e.flashTimer>0;}else e.soldier.gun.userData.flash.visible=false;
     }
+  }
+  enemyShot(enemyEye, eye, chance) {
+    const roll = Math.random();
+    const hitsPlayer = roll < chance;
+    const headshot = roll < chance * .16;
+    const damage = hitsPlayer ? 4 + Math.random() * 4 : 0;
+    const start = enemyEye.clone().add(new THREE.Vector3(0, -.15, 0));
+    const sideways = new THREE.Vector3(eye.z - start.z, 0, start.x - eye.x).normalize();
+    const end = eye.clone().addScaledVector(sideways, (Math.random() - .5) * (hitsPlayer ? .18 : 1.6));
+    end.y += hitsPlayer ? (headshot ? -.04 : -this.player.height * .26) : (Math.random() - .5) * .8;
+
+    const direction = end.clone().sub(start);
+    const travel = direction.length();
+    direction.divideScalar(travel || 1);
+    const reach = hitsPlayer ? travel : Math.max(travel, ENEMY_SHOT_REACH);
+    const wall = this.coverImpact(start, direction, reach);
+    const hostage = this.firstHostageHit(new THREE.Ray(start, direction), wall?.distance ?? reach);
+    if (hostage) this.hurtHostage(hostage, WEAPON_DATA.m4a1.damage, true);
+    else if (hitsPlayer && !wall) this.damage(damage, headshot);
+    if (!this.running) return;
+
+    const path = new THREE.BufferGeometry().setFromPoints([start, hostage?.point ?? wall?.point ?? end]);
+    const material = new THREE.LineBasicMaterial({color:'#f0c48d',transparent:true,opacity:.35});
+    const mesh = new THREE.Line(path, material);
+    this.scene.add(mesh);
+    this.effects.push({mesh,life:.08,total:.08});
   }
   damage(amount, headshot = false){
     if(!this.running)return;
@@ -421,7 +486,7 @@ export class Game {
     setText('ammo-current',String(ammo.loaded).padStart(2,'0'));setText('ammo-reserve',ammo.reserve);setText('hud-weapon-name',this.data.name);setText('hud-weapon-type',this.data.type);setText('hud-score',this.score.toLocaleString());setText('hud-kills',this.stats.kills);
     setText('match-timer',clockText(this.elapsed));setText('stance',this.stance);setText('coordinates',`${Math.round(this.player.position.x)} / ${Math.round(-this.player.position.z)}`);
     setText('reload-label',this.reloadTimer?`换弹中 ${Math.max(0,this.reloadTimer).toFixed(1)}s`:`${this.data.automatic===false?'SEMI':'AUTO'} / ${this.data.rpm} RPM`);
-    const cr=document.getElementById('crosshair');if(cr){cr.classList.toggle('aiming',this.ads);cr.style.setProperty('--spread',`${this.weaponKick*160+(this.player.velocity.length()>.5?5:0)}px`);}
+    const cr=document.getElementById('crosshair');if(cr){cr.classList.toggle('aiming',!this.thirdPerson&&(this.ads||this.adsBlend>.45));cr.style.setProperty('--spread',`${this.weaponKick*160+(this.player.velocity.length()>.5?5:0)}px`);}
     const deg=((THREE.MathUtils.radToDeg(this.yaw)%360)+360)%360;
     setText('compass-heading',`${String(Math.round((360-deg)%360)).padStart(3,'0')}°`);
     setText('compass-direction',deg<45||deg>=315?'N':deg<135?'W':deg<225?'S':'E');

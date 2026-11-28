@@ -105,9 +105,10 @@ function ironSights(parent, materials, rear, front, railY, height) {
 function optic(parent, materials, rear, railY, mode, long) {
   const {polymer,steel,edge} = materials;
   const center = rear-.075, y = railY+.057;
+  const scope = mode === 2 || (long && !mode);
   bevelBox(parent,polymer,0,railY+.016,center,.056,.022,mode===2?.113:.080);
   const glass = new THREE.MeshBasicMaterial({ color:mode===3?'#a7d7b9':'#679b99', transparent:true,opacity:.14,depthWrite:false,side:THREE.DoubleSide });
-  if(mode===2 || (long && !mode)) {
+  if(scope) {
     ring(parent,polymer,y,center,.026,.145,.006);
     ring(parent,steel,y,center-.083,.034,.042,.006);
     ring(parent,steel,y,center+.065,.028,.038,.005);
@@ -131,9 +132,19 @@ function optic(parent, materials, rear, railY, mode, long) {
     lens.position.set(0,y,center+.028);
     parent.add(lens);
   }
-  const reticle = new THREE.Mesh(new THREE.CircleGeometry(.0018,10),new THREE.MeshBasicMaterial({color:mode===3?'#ffd278':'#ff8460',side:THREE.DoubleSide,toneMapped:false}));
-  reticle.position.set(0,y,center+(mode===2||long&&!mode?.085:mode===3?.011:.029));
-  parent.add(reticle);
+  const reticleMaterial = new THREE.MeshBasicMaterial({
+    color: scope ? '#242820' : mode === 3 ? '#ffd278' : '#ff6957',
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+  reticleMaterial.name = scope ? 'Scope crosshair' : mode === 3 ? 'Holographic ring' : 'Red-dot reticle';
+  const reticle = scope ? [new THREE.PlaneGeometry(.026,.0011), new THREE.PlaneGeometry(.0011,.026)]
+    : [mode === 3 ? new THREE.RingGeometry(.0065,.0074,24) : new THREE.CircleGeometry(.0018,10)];
+  for (const geometry of reticle) {
+    const mesh = new THREE.Mesh(geometry, reticleMaterial);
+    mesh.position.set(0, y, center + (scope ? .085 : mode === 3 ? .011 : .029));
+    parent.add(mesh);
+  }
   return y;
 }
 
@@ -545,6 +556,7 @@ const rifleModels = { m4a1:m4Model,scar:scarModel,vector:vectorModel,mk14:marksm
 function buildWeaponModel(id, attachments) {
   const gun = new THREE.Group();
   const magazineModel = new THREE.Group();
+  const stockModel = new THREE.Group();
   magazineModel.name = 'Seated magazine';
   const materials = {
     body:mat(id==='scar'?'#8e7951':id==='mk14'?'#686d62':id==='m4a1'?'#343a3e':'#484e4a',.54,.58),
@@ -566,13 +578,13 @@ function buildWeaponModel(id, attachments) {
         sight=optic(gun,materials,rear,railY+.027,attachments.optic,false);
       } else m4RearAperture(gun,materials);
       m4Grip(gun,materials,gripAt);
-      m4Stock(gun,materials,stockAt,attachments.stock||0);
+      m4Stock(stockModel,materials,stockAt,attachments.stock||0);
     } else {
       sight=railY+.058;
       if(attachments.optic||id==='mk14') sight=optic(gun,materials,rear,railY,attachments.optic,id==='mk14');
       else ironSights(gun,materials,rear,front,railY,sight);
       pistolGrip(gun,materials,gripAt);
-      stock(gun,materials,stockAt,id,attachments.stock||0);
+      stock(stockModel,materials,stockAt,id,attachments.stock||0);
     }
     const gripMode = attachments.grip||0;
     if(gripMode) foregrip(gun,materials,supportAt,supportY-.012,gripMode);
@@ -588,7 +600,18 @@ function buildWeaponModel(id, attachments) {
     nameplate.rotation.y=Math.PI/2;
     gun.add(nameplate);
   }
+  const stockCrop = [];
+  if (stockModel.children.length) {
+    const {min,max} = new THREE.Box3().setFromObject(stockModel, true);
+    const start = id === 'm4a1' && (attachments.stock || 0) < 2 ? .194 : min.z;
+    const cutoff = THREE.MathUtils.lerp(start, max.z, 1 / 3);
+    for (const x of [min.x,max.x]) for (const y of [min.y,max.y]) for (const z of [cutoff,max.z]) {
+      stockCrop.push(new THREE.Vector3(x,y,z));
+    }
+    gun.add(stockModel);
+  }
   mergeMeshes(gun);
+  stockModel.removeFromParent();
   // Keep the magazine in the weapon's rest pose, with its pivot at the top.
   mergeMeshes(magazineModel);
   const bounds = new THREE.Box3().setFromObject(magazineModel, true);
@@ -599,7 +622,7 @@ function buildWeaponModel(id, attachments) {
   magazineModel.position.copy(magazineMount);
   gun.add(magazineModel);
   const center = new THREE.Box3().setFromObject(gun).getCenter(new THREE.Vector3());
-  return { model:gun, center, sockets, magazineSize };
+  return { model:gun, center, sockets, magazineSize, stockCrop };
 }
 
 const factoryModels = new Map();
@@ -618,7 +641,7 @@ export function makeWeapon(id='m4a1', attachments={}) {
       factoryModels.set(id,art);
     }
   }
-  const {center,sockets,magazineSize}=art;
+  const {center,sockets,magazineSize,stockCrop}=art;
   const gun=new THREE.Group();
   gun.name=id;
   gun.add(factory?art.model.clone():art.model);
@@ -633,7 +656,7 @@ export function makeWeapon(id='m4a1', attachments={}) {
   Object.assign(gun.userData,{
     center,muzzle:tip,flash,flashLight:light,sightHeight:sockets.sight,stock:new THREE.Vector3(...sockets.stock),
     rightGrip:new THREE.Vector3(...sockets.right),leftGrip:new THREE.Vector3(...sockets.left),
-    magazine:gun.getObjectByName('Seated magazine'),magazineSize,
+    magazine:gun.getObjectByName('Seated magazine'),magazineSize,stockCrop,
     sidearm:id==='m1911', foregrip:attachments.grip||0,
   });
   return gun;

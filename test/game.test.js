@@ -41,6 +41,14 @@ function addEnemy(game,x=0,z=0){
  const root=new THREE.Group();root.position.set(x,0,z);game.dynamic.add(root);
  const e={root,hp:100,alive:true,alert:false,spawn:root.position.clone(),phase:0,fireTimer:999,soldier:{animate(){},gun:{userData:{flash:{visible:false}}}},corpseTimer:0,sightTimer:999,canSee:false};game.enemies.push(e);return e;
 }
+function addHostage(game, x, z, hp = 50) {
+  const root = new THREE.Group();
+  root.position.set(x, 0, z);
+  game.dynamic.add(root);
+  const hostage = {root, hp, rescued:false, index:game.civilians.length};
+  game.civilians.push(hostage);
+  return hostage;
+}
 
 test('walking collides with a full-height obstacle; quiet movement is slower',()=>{
  const a=setup(),b=setup();a.game.keys.add('KeyW');b.game.keys.add('KeyW');b.game.keys.add('ShiftLeft');step(a.game,1);step(b.game,1);
@@ -170,6 +178,81 @@ test('concrete cover stops a bullet before it reaches a hostile',()=>{
  const {game,world}=setup();game.player.position.set(0,0,10);const enemy=addEnemy(game);
  const wall=new THREE.Mesh(new THREE.BoxGeometry(4,3,.5),new THREE.MeshBasicMaterial());wall.position.set(0,1.5,5);world.scene.add(wall);world.scene.updateMatrixWorld(true);world.solids.push(wall);
  game.shoot();assert.equal(enemy.hp,100);assert.equal(game.stats.hits,0);assert.equal(game.ammo.m4a1.loaded,29);
+});
+
+test('a hostage takes the first actual hit and a fatal friendly shot fails the mission', () => {
+  const run = setup();
+  const {game,world} = run;
+  game.player.position.set(0, 0, 10);
+  game.pitch = -.12;
+  const hostage = addHostage(game, 0, 5);
+  const enemy = addEnemy(game, 0, 2);
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(3, 3, .3), new THREE.MeshBasicMaterial());
+  wall.position.set(0, 1.5, 7);
+  world.scene.add(wall);
+  world.scene.updateMatrixWorld(true);
+  world.solids.push(wall);
+  const random = Math.random;
+  Math.random = () => .5;
+  try {
+    game.shoot();
+    assert.equal(hostage.hp, 50);
+    world.solids.pop();
+    game.shoot();
+    assert.ok(hostage.hp > 0 && hostage.hp < 50);
+    assert.equal(run.result, undefined);
+    assert.equal(enemy.hp, 100);
+    game.shoot();
+    assert.equal(hostage.hp, 0);
+    assert.equal(run.result.success, false);
+    assert.match(run.result.reason, /人质被己方误击/);
+    assert.equal(run.result.kills, 0);
+  } finally { Math.random = random; }
+});
+
+test('enemy crossfire follows the shot path on both sides of the player and stops at cover', () => {
+  const run = setup();
+  const {game,world} = run;
+  game.player.position.set(0, 0, 10);
+  const safeHostage = addHostage(game, .85, 5);
+  const inFront = addHostage(game, 0, 5);
+  const enemy = addEnemy(game, 0, 0);
+  Object.assign(enemy, {alert:true, canSee:true, fireTimer:0});
+  const random = Math.random;
+  Math.random = () => .5;
+  try {
+    game.update(1/60, 0);
+    assert.ok(inFront.hp < 50);
+    assert.equal(safeHostage.hp, 50);
+    assert.equal(game.player.hp, 100);
+    inFront.root.visible = false;
+
+    const behind = addHostage(game, 0, 12);
+    const from = new THREE.Vector3(0, 1.5, 0);
+    const eye = new THREE.Vector3(0, 1.7, 10);
+    game.enemyShot(from, eye, .75);
+    assert.equal(behind.hp, 50);
+    const divider = new THREE.Mesh(new THREE.BoxGeometry(3, 3, .3), new THREE.MeshBasicMaterial());
+    divider.position.set(0, 1.5, 11);
+    world.scene.add(divider);
+    world.scene.updateMatrixWorld(true);
+    world.solids.push(divider);
+    const miss = () => {
+      const rolls = [.9,.5,.10];
+      Math.random = () => rolls.shift() ?? .5;
+      game.enemyShot(from, eye, .55);
+    };
+    miss();
+    assert.equal(behind.hp, 50);
+    assert.equal(run.result, undefined);
+    world.solids.pop();
+    miss();
+    assert.ok(behind.hp < 50);
+    miss();
+    assert.equal(behind.hp, 0);
+    assert.equal(run.result.success, false);
+    assert.match(run.result.reason, /人质在敌方交火中身亡/);
+  } finally { Math.random = random; }
 });
 
 test('automatic M4 cadence stays near 720 RPM and the pistol needs a new trigger pull',()=>{

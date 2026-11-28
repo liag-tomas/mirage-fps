@@ -2,8 +2,11 @@ import { THREE } from './rendering.js';
 import { palmFrame } from './glove-poses.js';
 
 export const VIEW_WEAPON_FOV = 65;
+export const VIEW_WEAPON_NEAR = .024;
 const ease = THREE.MathUtils.smootherstep;
 const lerp = THREE.MathUtils.lerp;
+const lensHeight = Math.tan(THREE.MathUtils.degToRad(VIEW_WEAPON_FOV / 2));
+const cropPoint = new THREE.Vector3();
 const seated = new THREE.Vector3();
 const straight = new THREE.Quaternion();
 const magazinePalm = palmFrame([-.28, -.46, .84], [-1, 0, .14]);
@@ -65,6 +68,18 @@ export function createMagazineAnimation(gun) {
   };
 }
 
+function cropRearStock(gun, aspect) {
+  let below = -Infinity, right = -Infinity, near = -Infinity;
+  for (const corner of gun.userData.stockCrop) {
+    cropPoint.copy(corner).multiply(gun.scale).applyQuaternion(gun.quaternion);
+    below = Math.max(below, (cropPoint.y + gun.position.y) / lensHeight - cropPoint.z);
+    right = Math.max(right, -(cropPoint.x + gun.position.x) / (lensHeight * aspect) - cropPoint.z);
+    near = Math.max(near, -VIEW_WEAPON_NEAR - cropPoint.z);
+  }
+  // Use the nearest frame edge that hides the rear of the stock for this pose.
+  gun.position.z = Math.max(gun.position.z, Math.min(below, right, near));
+}
+
 export function poseViewWeapon(gun, { aim, bob, bobScale, turnX, turnY, kick, reload, switching, aspect }) {
   const hip = 1 - aim;
   const pistol = gun.userData.sidearm;
@@ -73,10 +88,11 @@ export function poseViewWeapon(gun, { aim, bob, bobScale, turnX, turnY, kick, re
   const lift = ease(reload, 0, .20) * (1 - ease(reload, .75, 1));
   const pull = ease(reload, .20, .38) * (1 - ease(reload, .47, .65));
   const seat = ease(reload, .71, .78) * (1 - ease(reload, .78, .88));
+  const holdDepth = lerp(pistol ? -.335 : -.439, pistol ? -.340 : -.296, aim);
   gun.position.set(
     ((pistol ? .135 : .159) * spacing + Math.sin(bob) * bobScale * .43 + turnX * .20) * hip + lift * .015 * spacing,
     lerp(pistol ? -.163 : -.174, sightY, aim) + Math.sin(bob * 2) * bobScale * .38 * hip + lift * .130 - pull * .012 + seat * .008,
-    lerp(pistol ? -.335 : -.292, pistol ? -.340 : -.362, aim) + kick * .43 - lift * .104,
+    lerp(holdDepth, pistol ? -.439 : -.396, lift) + kick * .43,
   );
   gun.rotation.set(
     kick * .68 + (.068 + turnY * .53) * hip - lift * .145 + seat * .025,
@@ -90,4 +106,5 @@ export function poseViewWeapon(gun, { aim, bob, bobScale, turnX, turnY, kick, re
     gun.position.y -= lower * .24;
     gun.rotation.x -= lower * .28;
   }
+  if (!pistol) cropRearStock(gun, aspect);
 }
