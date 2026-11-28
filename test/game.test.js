@@ -24,7 +24,7 @@ globalThis.innerWidth=1440;globalThis.innerHeight=900;
 const timeout=globalThis.setTimeout;
 globalThis.setTimeout=(fn,delay)=>{const timer=timeout(fn,delay);timer.unref();return timer;};
 
-function setup(){
+function setup(equipped='m4a1'){
  const scene=new THREE.Scene();
  const floor=new THREE.Mesh(new THREE.PlaneGeometry(800,800).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial());floor.position.y=-.04;scene.add(floor);scene.updateMatrixWorld(true);
  const world={scene,colliders:[],solids:[floor],mapObjects:[],interactables:[]};
@@ -33,7 +33,7 @@ function setup(){
  const game=new Game(world,{domElement:{requestPointerLock(){}}},audio,{notify(){},pause(){pauseCount++;},finish:r=>result=r});
  game.avatar={root:new THREE.Group(),setWeapon(){},animate(){}};game.dynamic.add(game.avatar.root);
  scene.fog=new THREE.FogExp2('#fff',.01);
- game.start({equipped:'m4a1',mods:{m4a1:{muzzle:0,optic:0,grip:0,stock:0}}},{sound:false,sensitivity:1,fov:76});
+ game.start({equipped,mods:{}},{sound:false,sensitivity:1,fov:76});
  return {game,world,get result(){return result;},get pauseCount(){return pauseCount;}};
 }
 function step(game,seconds,fps=60){for(let i=0;i<Math.round(seconds*fps);i++)game.update(1/fps,(i+1)/fps);}
@@ -66,6 +66,95 @@ test('reload conserves ammunition and changing weapon cancels a reload',()=>{
  assert.deepEqual(game.ammo.m4a1,{loaded:8,reserve:0});
  game.ammo.m4a1={loaded:3,reserve:20};game.reload();game.equip('m1911');step(game,2.2);
  assert.equal(game.reloadTimer,0);assert.deepEqual(game.ammo.m4a1,{loaded:3,reserve:20});assert.equal(game.weaponId,'m1911');
+});
+
+test('all player weapons show a detached outgoing magazine and a separate incoming magazine', () => {
+  for (const id of ['m4a1', 'scar', 'vector', 'mk14', 'm1911']) {
+    const {game} = setup(id);
+    const oldMagazine = game.weapon.userData.magazine;
+    const replacement = game.weapon.getObjectByName('Replacement magazine');
+    const mount = oldMagazine.position.clone();
+    const ammo = game.ammo[id];
+    ammo.loaded -= 3;
+    const before = {...ammo};
+    game.reload();
+
+    step(game, game.reloadLength * .33, 240);
+    assert.ok(oldMagazine.visible && oldMagazine.position.y < mount.y - .085, id);
+    assert.equal(replacement.visible, false, id);
+    game.pause();
+    const pausedPosition = oldMagazine.position.clone();
+    step(game, .25);
+    assert.ok(oldMagazine.position.equals(pausedPosition), id);
+    game.resume();
+
+    step(game, game.reloadLength * .29, 240);
+    assert.equal(oldMagazine.visible, false, id);
+    assert.ok(replacement.visible && replacement.position.distanceTo(mount) > .09, id);
+    assert.deepEqual(ammo, before, id);
+    step(game, game.reloadLength * .45, 240);
+    assert.ok(oldMagazine.visible && oldMagazine.position.equals(mount), id);
+    assert.equal(replacement.visible, false, id);
+    assert.deepEqual(ammo, {loaded: before.loaded + 3, reserve: before.reserve - 3}, id);
+  }
+});
+
+test('turning ignores lock transitions and pointer jumps while keeping normal input responsive', () => {
+  const {game} = setup();
+  const canvas = game.renderer.domElement;
+  const unlocked = (x,y,target=canvas) => game.trackLook({target,clientX:x,clientY:y,movementX:999,movementY:999});
+  const locked = (x,y) => game.trackLook({target:canvas,movementX:x,movementY:y});
+  unlocked(820, 410);
+  unlocked(840, 415);
+  game.update(1/60, 0);
+  assert.equal(game.yaw, -.032);
+  assert.equal(game.pitch, -.008);
+  unlocked(6, 0, {});
+  unlocked(35, 55);
+  game.update(1/60, 0);
+  assert.equal(game.yaw, -.032);
+
+  const previousLock = document.pointerLockElement;
+  document.pointerLockElement = canvas;
+  try {
+    game.onLock();
+    locked(120, 70);
+    locked(820, -630);
+    locked(-20, 5);
+    game.update(1/60, 0);
+    assert.equal(game.yaw, 0);
+    assert.equal(game.pitch, -.016);
+  } finally {
+    document.pointerLockElement = previousLock;
+    game.onLock();
+  }
+});
+
+test('incoming body and head hits shake only the vertical projection and settle', () => {
+  const {game} = setup();
+  game.yaw = .8;
+  game.pitch = -.2;
+  game.update(0, 0);
+  const before = game.camera.projectionMatrix.clone();
+  const facing = game.camera.quaternion.clone();
+  game.damage(6);
+  game.update(0, 0);
+  const bodyShake = Math.abs(game.camera.projectionMatrix.elements[9]);
+  assert.ok(bodyShake > 0);
+  assert.equal(game.viewCamera.projectionMatrix.elements[9], game.camera.projectionMatrix.elements[9]);
+  assert.deepEqual(game.camera.projectionMatrix.elements.filter((_,i) => i !== 9),
+    before.elements.filter((_,i) => i !== 9));
+  assert.ok(game.camera.quaternion.equals(facing));
+
+  game.damage(6, true);
+  game.update(0, 0);
+  assert.ok(Math.abs(game.camera.projectionMatrix.elements[9]) > 2 * bodyShake);
+  assert.ok(game.camera.quaternion.equals(facing));
+  assert.equal(game.yaw, .8);
+  assert.equal(game.pitch, -.2);
+  step(game, .46);
+  assert.equal(game.camera.projectionMatrix.elements[9], before.elements[9]);
+  assert.equal(game.viewCamera.projectionMatrix.elements[9], 0);
 });
 
 test('a bullet ray detects a headshot, kill score, distance and kill streak',()=>{

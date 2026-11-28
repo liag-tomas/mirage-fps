@@ -435,7 +435,7 @@ function m4Receiver(parent,{body,steel,polymer,grip}) {
   receiverStamp(parent);
 }
 
-function m4Model(parent, materials) {
+function m4Model(parent, materials, magazineModel) {
   const {body,polymer,steel}=materials;
   const finish=brushedFinish();
   for(const material of [body,polymer,steel]){
@@ -463,11 +463,11 @@ function m4Model(parent, materials) {
   turnedShell(parent,body,[[-.143,.035],[-.137,.039],[-.126,.038],[-.117,.032],[-.115,.026]],.016);
   turnedShell(parent,steel,[[-.542,.010],[-.537,.011],[-.514,.011],[-.510,.013],
     [-.440,.013],[-.438,.010],[-.414,.010],[-.410,.013],[-.356,.013],[-.352,.018]],.018);
-  m4Magazine(parent,materials);
+  m4Magazine(magazineModel,materials);
   return {rear:.105,front:-.365,nose:-.542,stockAt:.351,gripAt:.056,supportAt:m4Hands.left.origin[2],supportY:-.027,railY:.044};
 }
 
-function scarModel(parent, materials) {
+function scarModel(parent, materials, magazineModel) {
   const {body,polymer,steel,edge} = materials;
   profile(parent,body,.073,[[-.375,.055],[.14,.055],[.156,.031],[.147,-.026],[-.339,-.026],[-.383,-.008]],.005);
   profile(parent,polymer,.076,[[-.141,-.021],[.141,-.021],[.118,-.069],[.06,-.072],[.007,-.055],[-.022,-.105],[-.137,-.104]],.004);
@@ -480,11 +480,11 @@ function scarModel(parent, materials) {
   }
   rail(parent,steel,-.384,.153,.067,.045);
   axial(parent,steel,.018,-.467,.015,.223,16);
-  magazine(parent,materials,-.074,-.087,.132,.065,.012);
+  magazine(magazineModel,materials,-.074,-.087,.132,.065,.012);
   return { rear:.129, front:-.349, nose:-.575, stockAt:.37, gripAt:.088, supportAt:-.257, supportY:-.021, railY:.067 };
 }
 
-function vectorModel(parent, materials) {
+function vectorModel(parent, materials, magazineModel) {
   const {body,polymer,steel,edge} = materials;
   profile(parent,body,.076,[[-.29,.056],[.162,.056],[.174,.023],[.138,-.061],[-.114,-.046],[-.233,-.078],[-.291,-.023]],.006);
   profile(parent,polymer,.087,[[-.255,.003],[-.118,-.018],[-.004,-.065],[-.008,-.18],[-.099,-.157],[-.145,-.207],[-.221,-.188]],.005);
@@ -496,12 +496,12 @@ function vectorModel(parent, materials) {
   }
   rail(parent,steel,-.285,.14,.067);
   axial(parent,steel,.018,-.299,.019,.088,16);
-  profile(parent,polymer,.052,[[-.231,-.128],[-.171,-.124],[-.157,-.245],[-.219,-.255]],.003);
-  bevelBox(parent,steel,0,-.247,-.19,.057,.015,.072,.002);
+  profile(magazineModel,polymer,.052,[[-.231,-.128],[-.171,-.124],[-.157,-.245],[-.219,-.255]],.003);
+  bevelBox(magazineModel,steel,0,-.247,-.19,.057,.015,.072,.002);
   return { rear:.121, front:-.257, nose:-.337, stockAt:.337, gripAt:.084, supportAt:-.226, supportY:-.065, railY:.067 };
 }
 
-function marksmanModel(parent, materials) {
+function marksmanModel(parent, materials, magazineModel) {
   const {body,polymer,steel,edge} = materials;
   profile(parent,steel,.066,[[-.448,.035],[.129,.046],[.156,.022],[.145,-.043],[.085,-.059],[-.035,-.068],[-.436,-.045],[-.458,-.018]],.004);
   bevelBox(parent,body,0,.044,-.108,.068,.037,.641,.005);
@@ -514,11 +514,11 @@ function marksmanModel(parent, materials) {
   rail(parent,steel,-.43,.102,.070,.043);
   axial(parent,steel,.018,-.555,.014,.221,16,.012);
   axial(parent,body,.018,-.595,.019,.042,16);
-  magazine(parent,materials,-.066,-.061,.102,.055,.012);
+  magazine(magazineModel,materials,-.066,-.061,.102,.055,.012);
   return { rear:.096, front:-.438, nose:-.662, stockAt:.372, gripAt:.085, supportAt:-.258, supportY:-.037, railY:.070 };
 }
 
-function sidearmModel(parent, materials) {
+function sidearmModel(parent, materials, magazineModel) {
   const {body,polymer,steel,edge} = materials;
   profile(parent,body,.044,[[-.137,.052],[.105,.052],[.114,.037],[.088,.005],[-.13,.006]],.004);
   profile(parent,steel,.041,[[-.138,.013],[.098,.014],[.106,-.029],[.069,-.068],[.041,-.159],[-.010,-.155],[.009,-.058],[-.044,-.056],[-.068,-.009],[-.134,-.005]],.003);
@@ -535,6 +535,8 @@ function sidearmModel(parent, materials) {
   box(parent,polymer,0,.06,.098,.035,.018,.018);
   box(parent,edge,0,.063,-.109,.008,.014,.012);
   ring(parent,steel,.029,-.137,.011,.009,.004);
+  profile(magazineModel,steel,.025,[[.023,-.055],[.052,-.055],[.032,-.154],[-.003,-.154]],.0015);
+  bevelBox(magazineModel,polymer,0,-.159,.017,.033,.008,.044,.0015);
   return { sight:.071, muzzle:[0,.029,-.143], right:[.027,-.087,.041], left:[-.024,-.093,.012], stock:[0,-.022,.104] };
 }
 
@@ -542,6 +544,8 @@ const rifleModels = { m4a1:m4Model,scar:scarModel,vector:vectorModel,mk14:marksm
 
 function buildWeaponModel(id, attachments) {
   const gun = new THREE.Group();
+  const magazineModel = new THREE.Group();
+  magazineModel.name = 'Seated magazine';
   const materials = {
     body:mat(id==='scar'?'#8e7951':id==='mk14'?'#686d62':id==='m4a1'?'#343a3e':'#484e4a',.54,.58),
     steel:mat('#373e45',.40,.70),
@@ -550,9 +554,9 @@ function buildWeaponModel(id, attachments) {
     grip:mat('#171b1e',.92),
   };
   let sockets;
-  if(id==='m1911') sockets=sidearmModel(gun,materials);
+  if(id==='m1911') sockets=sidearmModel(gun,materials,magazineModel);
   else {
-    const parts = (rifleModels[id] || m4Model)(gun,materials);
+    const parts = (rifleModels[id] || m4Model)(gun,materials,magazineModel);
     const {rear,front,nose,stockAt,gripAt,supportAt,supportY,railY} = parts;
     let sight;
     if (id==='m4a1') {
@@ -585,8 +589,17 @@ function buildWeaponModel(id, attachments) {
     gun.add(nameplate);
   }
   mergeMeshes(gun);
+  // Keep the magazine in the weapon's rest pose, with its pivot at the top.
+  mergeMeshes(magazineModel);
+  const bounds = new THREE.Box3().setFromObject(magazineModel, true);
+  const magazineSize = bounds.getSize(new THREE.Vector3());
+  const magazineMount = bounds.getCenter(new THREE.Vector3());
+  magazineMount.y = bounds.max.y;
+  for (const mesh of magazineModel.children) mesh.position.sub(magazineMount);
+  magazineModel.position.copy(magazineMount);
+  gun.add(magazineModel);
   const center = new THREE.Box3().setFromObject(gun).getCenter(new THREE.Vector3());
-  return { model:gun, center, sockets };
+  return { model:gun, center, sockets, magazineSize };
 }
 
 const factoryModels = new Map();
@@ -605,7 +618,7 @@ export function makeWeapon(id='m4a1', attachments={}) {
       factoryModels.set(id,art);
     }
   }
-  const {center,sockets}=art;
+  const {center,sockets,magazineSize}=art;
   const gun=new THREE.Group();
   gun.name=id;
   gun.add(factory?art.model.clone():art.model);
@@ -620,6 +633,7 @@ export function makeWeapon(id='m4a1', attachments={}) {
   Object.assign(gun.userData,{
     center,muzzle:tip,flash,flashLight:light,sightHeight:sockets.sight,stock:new THREE.Vector3(...sockets.stock),
     rightGrip:new THREE.Vector3(...sockets.right),leftGrip:new THREE.Vector3(...sockets.left),
+    magazine:gun.getObjectByName('Seated magazine'),magazineSize,
     sidearm:id==='m1911', foregrip:attachments.grip||0,
   });
   return gun;

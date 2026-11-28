@@ -5,6 +5,7 @@ import { createArmRig, piece, segment, shape } from './arms.js';
 import { loadOperatorHead } from './face.js';
 import { dressHead, dressCarrier } from './operator-gear.js';
 import { createLobbyTrousers, dressLobbyBoot } from './operator-lower-body.js';
+import { createMagazineAnimation } from './combat-view.js';
 
 let textures, enemyHeadgear;
 function clothTextures(){
@@ -115,6 +116,7 @@ export function createOperator({weapon='m4a1',enemy=false,combat=enemy,attachmen
   const headMatrix=new THREE.Matrix4();
   const support=new THREE.Vector3(), hip=new THREE.Vector3(), ankle=new THREE.Vector3(), kneePoint=new THREE.Vector3();
   let gun=makeWeapon(weapon,attachments);root.add(gun);
+  let animateMagazine = combat && !enemy ? createMagazineAnimation(gun) : null;
   let appearance=weaponAppearanceKey(weapon,attachments);
   let idleTime=0,idleStart=0,idleNext=1.65,idleAction=Math.random()<.5?'scan':'radio',idlePlaying=false;
   let scanDirection=Math.random()<.5?-1:1;
@@ -126,9 +128,10 @@ export function createOperator({weapon='m4a1',enemy=false,combat=enemy,attachmen
       const replacement=makeWeapon(id,mods);
       root.remove(gun);disposeWeapon(gun);
       gun=replacement;root.add(gun);this.gun=gun;appearance=next;
+      if (animateMagazine) animateMagazine = createMagazineAnimation(gun);
       this.animate(0,idleTime);
     },
-    animate(dt,time,walk=false,crouch=false,{aim=0,pitch=0,kick=0,reload=0}={}){
+    animate(dt,time,walk=false,crouch=false,{aim=0,pitch=0,kick=0,reload=0,reloadProgress=0}={}){
       duck=damp(duck,crouch?1:0,12,dt);
       movement=damp(movement,walk?1:0,11,dt);
       gait+=dt*(4+movement*5);
@@ -201,7 +204,8 @@ export function createOperator({weapon='m4a1',enemy=false,combat=enemy,attachmen
       trousers?.poseWaist(torso.matrix, shift, breath - drop, -duck * .14);
       headPivot.updateMatrix();
       headMatrix.multiplyMatrices(torso.matrix,headPivot.matrix).multiply(headGroup.matrix);
-      arms.update(gun,torso,{radio:handTravel,headMatrix,shouldered:combat&&!gun.userData.sidearm,combat});
+      arms.update(gun,torso,{radio:handTravel,headMatrix,shouldered:combat&&!gun.userData.sidearm,combat,
+        reloadHand:animateMagazine?.(reloadProgress)});
     }
   };
   mergeMeshes(torso,false);

@@ -210,7 +210,7 @@ function frame(now){
  const elapsed=Math.max(0,(now-previous)/1000),dt=Math.min(elapsed,.05);
  previous=now;globalTime+=dt;
  if(!renderer||!world)return;
- if(screen==='game') {game.update(dt,globalTime);renderer.render(world.scene,game.camera);}
+ if(screen==='game') {game.update(dt,globalTime);game.render();}
  else if(screen==='outro'&&outro){
   outro.time+=dt;
   lobbyCamera.fov=53;lobbyCamera.position.set(39+Math.sin(globalTime*40)*Math.max(0,.1-outro.time*.03),22,24);lobbyCamera.lookAt(12,1,-48);lobbyCamera.updateProjectionMatrix();

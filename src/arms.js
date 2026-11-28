@@ -103,7 +103,6 @@ const cradle=m4Hands.left.frame;
 const carryPalm=palmFrame([.64,-.69,-.33],[.78,.34,.36]);
 const radioPalm=palmFrame([.24,-.63,.74],[1,0,0]);
 const ease=THREE.MathUtils.smootherstep;
-const reloadPalm=new THREE.Quaternion().setFromEuler(new THREE.Euler(-.55,-1.5,-1.7));
 
 export function createArmRig(parent, {uniform,webbing,vest}, view=false, articulated=true) {
   const guardMaterial=mat('#514f40',.94);
@@ -148,7 +147,7 @@ export function createArmRig(parent, {uniform,webbing,vest}, view=false, articul
       .addScaledVector(elbowPlane,Math.sqrt(Math.max(0,upperLength**2-pivot**2)));
   }
   return {
-    update(gun,body,{radio=0,headMatrix=null,reload=0,shouldered=false,combat=false}={}) {
+    update(gun,body,{radio=0,headMatrix=null,reloadHand=null,shouldered=false,combat=false}={}) {
       gun.updateMatrix();
       const handScale=gun.scale.x;
       for(const {side,upper,fore,bendCover,cuff,hand,setFingerPose} of arms) {
@@ -164,13 +163,6 @@ export function createArmRig(parent, {uniform,webbing,vest}, view=false, articul
         if(view) {
           if(dominant) shoulder.set(.211,-.320,-.16);
           else shoulder.set(-.232,-.408,gun.userData.sidearm?-.19:-.338);
-          if(!dominant && reload>0) {
-            extra.set(-.071,-.159,gun.userData.sidearm?.043:-.06).applyMatrix4(gun.matrix);
-            extra.y-=Math.sin(reload*Math.PI)*.052;
-            palm.lerp(extra,reload);
-            handRotation.slerp(reloadPalm,reload);
-            release=ease(reload,0,.7);
-          }
           pole.set(side*.45,-1,.06);
         } else {
           shoulder.set(-side*.215,1.427,dominant?-.004:.047-radio*.055);
@@ -204,6 +196,13 @@ export function createArmRig(parent, {uniform,webbing,vest}, view=false, articul
             pole.z -= .20 * gripWeight;
           }
           pole.applyQuaternion(body.quaternion);
+        }
+        if (!dominant && reloadHand) {
+          extra.copy(reloadHand.position).applyMatrix4(gun.matrix);
+          palm.lerp(extra, reloadHand.weight);
+          contactRotation.copy(gun.quaternion).multiply(reloadHand.rotation);
+          handRotation.slerp(contactRotation, reloadHand.weight);
+          release = reloadHand.weight;
         }
         setFingerPose(fitted,release,press);
         hand.scale.setScalar(handScale);
