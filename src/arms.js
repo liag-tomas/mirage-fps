@@ -1,5 +1,6 @@
-import { THREE, mat, box, mergeMeshes, clamp } from './rendering.js';
-import { addGloveDigits, m4Hands, palmFrame } from './glove-poses.js';
+import { THREE, mat, box, mergeMeshes, clamp, smoothRingNormals } from './rendering.js';
+import { addGloveDigits, m4Hands, m4ViewSupport, palmFrame } from './glove-poses.js';
+import { gloveMaterial } from './glove-materials.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 const down = new THREE.Vector3(0,-1,0);
@@ -39,15 +40,6 @@ export function shape(rings,segments=16,folds=0,closed=false) {
   return geometry;
 }
 
-function smoothRingNormals(normals, rows, segments, seam = new THREE.Vector3()) {
-  for(let row=0;row<rows;row++) {
-    const start=row*(segments+1), end=start+segments;
-    seam.set(normals.getX(start)+normals.getX(end),normals.getY(start)+normals.getY(end),normals.getZ(start)+normals.getZ(end)).normalize();
-    normals.setXYZ(start,seam.x,seam.y,seam.z);
-    normals.setXYZ(end,seam.x,seam.y,seam.z);
-  }
-}
-
 export function piece(parent,geometry,material,x=0,y=0,z=0) {
   const mesh=new THREE.Mesh(geometry,material);
   mesh.position.set(x,y,z);
@@ -71,38 +63,55 @@ const elbowGeo=shape([[.055,.038,.039],[.026,.054,.052],[.002,.060,.057],[-.024,
 const cuffGeo=shape([[.019,.039,.039],[.014,.042,.041],[-.010,.040,.038],[-.019,.036,.035]],18,.012,true);
 const wristOffset=new THREE.Vector3(0,.043,.002);
 
-const shapedPalmBands = [[.060,.019,.016],[.050,.022,.018],[.039,.026,.019],[.030,.030,.021],
-  [.010,.038,.019],[-.008,.038,.019],[-.019,.036,.019],[-.028,.033,.017],[-.036,.028,.015]];
+const palmBands = [[.060,.019,.016],[.053,.021,.017],[.046,.023,.018],[.039,.026,.019],[.032,.029,.020],
+  [.024,.032,.0205],[.014,.035,.020],[.005,.037,.0195],[-.005,.038,.019],[-.014,.0375,.0185],
+  [-.022,.0355,.0175],[-.029,.033,.016],[-.036,.028,.014]];
+const knuckles = [.024,.008,-.010,-.026];
+const smooth = THREE.MathUtils.smoothstep;
+const bell = (offset, width) => Math.exp(-((offset / width) ** 2));
+let palmGeometry;
 
-function fittedPalm(hand, cloth) {
-  const segments = 24;
-  const geometry = shape(shapedPalmBands, segments, .012, true);
-  const material = cloth.clone();
-  material.vertexColors = true;
-  const positions = geometry.getAttribute('position');
-  const colors = new Float32Array(positions.count * 3);
-  for (let i = 0; i < positions.count; i++) {
-    const y = positions.getY(i), z = positions.getZ(i);
-    const back = THREE.MathUtils.smoothstep(z, .005, .019);
-    const reinforcement = back * Math.exp(-(((y + .014) / .020) ** 2));
-    const stitching = back * Math.exp(-(((y - .031) / .003) ** 2));
-    positions.setZ(i, z + reinforcement * .0035);
-    const tone = 1 - reinforcement * .19 - stitching * .12;
-    colors.set([tone, tone, tone], i * 3);
+function detailedPalm(hand, cloth) {
+  if (!palmGeometry) {
+    const segments = 36;
+    const geometry = shape(palmBands, segments, 0, true);
+    const positions = geometry.getAttribute('position'), uv = geometry.getAttribute('uv');
+    const colors = new Float32Array(positions.count * 3);
+    for (let i = 0; i < positions.count; i++) {
+      const x = positions.getX(i), y = positions.getY(i), z = positions.getZ(i);
+      const back = smooth(z, .001, .015), inside = smooth(-z, .001, .014);
+      let ridge = 0;
+      for (const knuckle of knuckles) ridge += bell(x - knuckle, .0075);
+      const knucklePad = back * ridge * bell(y + .019, .012);
+      const tendon = back * ridge * bell(y - .004, .019);
+      const thumbBase = bell(x - .021, .014) * bell(y - .010, .024);
+      const littleBase = bell(x + .024, .013) * bell(y + .002, .024);
+      const web = smooth(x, .011, .033) * bell(y - .009, .017) * (1 - back * .75);
+      const rim = smooth(-y, .016, .036);
+      const arch = rim * (.004 * smooth(Math.abs(x), .012, .031) - .002 * ridge);
+      positions.setXYZ(i, x + .003 * web, y + arch,
+        z + .0026 * knucklePad + .0011 * tendon - inside * (.0041 * thumbBase + .0018 * littleBase));
+      uv.setY(i, (.060 - y) / .096);
+      const tone = 1 - .05 * knucklePad - .06 * inside * bell(x, .016) * bell(y - .001, .021);
+      colors.set([tone, tone, tone], i * 3);
+    }
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geometry.computeVertexNormals();
+    smoothRingNormals(geometry.getAttribute('normal'), palmBands.length, segments);
+    palmGeometry = geometry;
   }
-  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geometry.computeVertexNormals();
-  smoothRingNormals(geometry.getAttribute('normal'), shapedPalmBands.length, segments);
-  const palm = piece(hand, geometry, material);
+  const palm = piece(hand, palmGeometry, gloveMaterial(cloth, true));
   palm.name = 'Glove shell';
 }
 
-function glove(parent, side, cloth, guard, fitted) {
+function glove(parent, side, cloth, guard, fitted, viewSupport) {
   const hand=new THREE.Group();
   parent.add(hand);
   hand.name=side===1?'Right palm':'Left palm';
-  const leather=mat('#5c584a',.90);
-  if (!fitted) {
+  if (fitted) {
+    detailedPalm(hand, cloth);
+  } else {
+    const leather=mat('#5c584a',.90);
     piece(hand,shape([[.049,.022,.019],[.030,.030,.021],[.010,.038,.019],
       [-.019,.036,.019],[-.034,.030,.016]],18,.012,true),cloth);
     piece(hand,shape([[.051,.025,.020],[.042,.027,.022],[.029,.029,.021]],16,.014,true),guard);
@@ -114,22 +123,21 @@ function glove(parent, side, cloth, guard, fitted) {
       const pad=piece(hand,new RoundedBoxGeometry(.0135,.017,.0042,3,.002),knuckle,x,-.016,surface);
       pad.rotation.set(.10,x*13,-x*3);
     }
+    if(side===-1)piece(hand,shape([[.031,.013,.003],[.021,.024,.008],[.006,.027,.008],
+      [-.014,.024,.006],[-.025,.013,.002]],18,.009,true),leather,0,0,-.017);
+    const thumbWeb=piece(hand,shape([[.022,.007,.005],[.015,.014,.011],[.002,.016,.013],
+      [-.014,.013,.010],[-.023,.005,.004]],16,.009,true),cloth,.020,.007,-.006);
+    thumbWeb.rotation.z=-.28;
+    mergeMeshes(hand);
   }
-  if(side===-1)piece(hand,shape([[.031,.013,.003],[.021,.024,.008],[.006,.027,.008],
-    [-.014,.024,.006],[-.025,.013,.002]],18,.009,true),leather,0,0,-.017);
-  const thumbWeb=piece(hand,shape([[.022,.007,.005],[.015,.014,.011],[.002,.016,.013],
-    [-.014,.013,.010],[-.023,.005,.004]],16,.009,true),cloth,fitted ? .017 : .020,.007,-.006);
-  thumbWeb.rotation.z=-.28;
-  mergeMeshes(hand);
-  if (fitted) fittedPalm(hand, cloth);
-  return {hand,setFingerPose:addGloveDigits(hand,side,cloth)};
+  return {hand,setFingerPose:addGloveDigits(hand,side,cloth,fitted,viewSupport)};
 }
 
-const upperSleeveBands = [[0,.062,.059],[.22,.074,.068],[.53,.069,.064],[.74,.063,.059],[.86,.059,.056]];
+const upperSleeveBands = [[0,.062,.059],[.22,.074,.068],[.50,.069,.064],[.65,.064,.059],[.76,.059,.056]];
 const uniformShoulderBands = [[-.145,.022,.022],[-.079,.049,.047],[0,.065,.061],
   [.23,.074,.068],[.53,.069,.064],[.69,.064,.059],[.77,.060,.055]];
 const elbowSleeveBands = [[.31,.058,.054],[.62,.060,.055],[.84,.059,.052]];
-const forearmSleeveBands = [[.17,.057,.052],[.34,.054,.049],[.53,.047,.043],[.69,.039,.036]];
+const forearmSleeveBands = [[.24,.057,.052],[.39,.054,.049],[.54,.047,.043],[.69,.039,.036]];
 const uniformForearmBands = [[.24,.057,.052],[.39,.053,.048],[.54,.047,.043],[.68,.041,.037]];
 const wristBands = [[.25,.038,.034],[.48,.034,.030],[.70,.031,.027],[.88,.028,.024],[1,.026,.022]];
 // Coordinates on the glove's wrist, with the last ring tucked under its edge.
@@ -154,11 +162,11 @@ function fittedSleeve(parent, uniform, cuffMaterial, label, view) {
   mesh.frustumCulled = false;
 
   const center = new THREE.Vector3(), point = new THREE.Vector3(), axis = new THREE.Vector3();
-  const bendStart = new THREE.Vector3(), bendEnd = new THREE.Vector3();
-  const upper = new THREE.Quaternion(), lower = new THREE.Quaternion(), bend = new THREE.Quaternion();
-  const direction = new THREE.Quaternion(), wristTilt = new THREE.Quaternion();
+  const bendStart = new THREE.Vector3(), bendEnd = new THREE.Vector3(), bendExit = new THREE.Vector3();
+  const upper = new THREE.Quaternion(), lower = new THREE.Quaternion();
+  const direction = new THREE.Quaternion(), curveTilt = new THREE.Quaternion();
   const wristCurve = new THREE.CubicBezierCurve3();
-  const ringAxis = new THREE.Vector3();
+  const ringAxis = new THREE.Vector3(), upperAxis = new THREE.Vector3();
   let row;
   function placeRing(rotation, scale = 1) {
     const first = row++ * (sides + 1);
@@ -167,28 +175,33 @@ function fittedSleeve(parent, uniform, cuffMaterial, label, view) {
       position.setXYZ(i, point.x, point.y, point.z);
     }
   }
+  function alignRing(tangent) {
+    ringAxis.copy(down).applyQuaternion(direction);
+    curveTilt.setFromUnitVectors(ringAxis, tangent);
+    direction.premultiply(curveTilt);
+  }
 
   return (shoulder, elbow, wrist, palm, gloveRotation, handScale) => {
     row = 0;
-    upper.setFromUnitVectors(down, axis.subVectors(elbow, shoulder).normalize());
-    lower.setFromUnitVectors(down, axis.subVectors(wrist, elbow).normalize());
-    bend.slerpQuaternions(upper, lower, .5);
+    upper.setFromUnitVectors(down, upperAxis.subVectors(elbow, shoulder).normalize());
+    lower.setFromUnitVectors(upperAxis, axis.subVectors(wrist, elbow).normalize()).multiply(upper);
     for (const [t] of shoulders) {
       center.lerpVectors(shoulder, elbow, t);
-      direction.slerpQuaternions(upper, bend, THREE.MathUtils.smoothstep(t, .60, 1));
-      placeRing(direction);
+      placeRing(upper);
     }
     bendStart.copy(center);
     bendEnd.lerpVectors(elbow, wrist, forearms[0][0]);
+    bendExit.subVectors(bendEnd, elbow);
     for (const [t] of elbowSleeveBands) {
       center.copy(bendStart).multiplyScalar((1-t)**2).addScaledVector(elbow, 2*t*(1-t)).addScaledVector(bendEnd, t*t);
       direction.slerpQuaternions(upper, lower, t);
+      axis.subVectors(elbow, bendStart).multiplyScalar(1-t).addScaledVector(bendExit, t).normalize();
+      alignRing(axis);
       placeRing(direction);
     }
     for (const [t] of forearms) {
       center.lerpVectors(elbow, wrist, t);
-      direction.slerpQuaternions(bend, lower, THREE.MathUtils.smoothstep(t, 0, .38));
-      placeRing(direction);
+      placeRing(lower);
     }
     wristCurve.v0.copy(center);
     wristCurve.v1.set(0, -.035, 0).applyQuaternion(lower).add(center);
@@ -198,9 +211,7 @@ function fittedSleeve(parent, uniform, cuffMaterial, label, view) {
       wristCurve.getPoint(t, center);
       wristCurve.getPoint(t - .001, axis).sub(center).negate().normalize();
       direction.slerpQuaternions(lower, gloveRotation, t);
-      ringAxis.copy(down).applyQuaternion(direction);
-      wristTilt.setFromUnitVectors(ringAxis, axis);
-      direction.premultiply(wristTilt);
+      alignRing(axis);
       placeRing(direction, THREE.MathUtils.lerp(1, handScale, t));
     }
     for (const [y] of cuffBands) {
@@ -222,6 +233,7 @@ function gripRotation(side, sidearm=false) {
 
 const rightGrip=gripRotation(1),verticalGrip=gripRotation(-1),leftPistolGrip=gripRotation(-1,true);
 const cradle=m4Hands.left.frame;
+const viewSupportOrigin = new THREE.Vector3(...m4ViewSupport.origin);
 const carryPalm=palmFrame([.64,-.69,-.33],[.78,.34,.36]);
 const radioPalm=palmFrame([.24,-.63,.74],[1,0,0]);
 const ease=THREE.MathUtils.smootherstep;
@@ -230,7 +242,7 @@ export function createArmRig(parent, {uniform,webbing,vest}, view=false, articul
   const guardMaterial=mat('#514f40',.94);
   const detailed = view || articulated;
   const arms=[1,-1].map(side=>{
-    const {hand,setFingerPose}=glove(parent,side,webbing,vest,detailed);
+    const {hand,setFingerPose}=glove(parent,side,webbing,vest,detailed,view && side === -1);
     const label=side===1?'Right':'Left';
     const sleeve = detailed ? fittedSleeve(parent,uniform,guardMaterial,label,view) : null;
     if (view) return {side,hand,setFingerPose,sleeve};
@@ -277,20 +289,31 @@ export function createArmRig(parent, {uniform,webbing,vest}, view=false, articul
     update(gun,body,{radio=0,headMatrix=null,reloadHand=null,shouldered=false,combat=false}={}) {
       gun.updateMatrix();
       const handScale=gun.scale.x;
+      const m4=gun.name==='m4a1';
       for(const {side,upper,fore,bendCover,cuff,hand,setFingerPose,sleeve} of arms) {
         const dominant=side===1;
-        palm.copy(dominant?gun.userData.rightGrip:gun.userData.leftGrip).applyMatrix4(gun.matrix);
+        const wrap = view && !dominant && m4 && !gun.userData.foregrip;
+        const gripPoint = dominant ? gun.userData.rightGrip : wrap ? viewSupportOrigin : gun.userData.leftGrip;
+        palm.copy(gripPoint).applyMatrix4(gun.matrix);
         let grip=cradle;
-        if(dominant)grip=gun.name==='m4a1'?m4Hands.right.frame:rightGrip;
+        if(dominant)grip=m4?m4Hands.right.frame:rightGrip;
         else if(gun.userData.sidearm)grip=leftPistolGrip;
         else if(gun.userData.foregrip)grip=verticalGrip;
+        else if(wrap)grip=m4ViewSupport.frame;
         handRotation.copy(gun.quaternion).multiply(grip);
         const fitted=grip===cradle||grip===m4Hands.right.frame;
         let release=0,press=0,wristFollow=0;
         if(view) {
-          if(dominant) shoulder.set(.211,-.320,-.16);
-          else shoulder.set(-.232,-.408,gun.userData.sidearm?-.19:-.338);
           pole.set(side*.45,-1,.06);
+          if(dominant && m4) {
+            shoulder.set(.17,-.402,.16);
+            pole.set(.88,.16,.44);
+          } else if(dominant) shoulder.set(.211,-.320,-.16);
+          else if(wrap) {
+            // Keep the support elbow below and behind the wrist through ADS.
+            shoulder.set(-.255,-.46,-.375);
+            pole.set(-.40,-.50,.77);
+          } else shoulder.set(-.232,-.408,gun.userData.sidearm?-.19:-.338);
         } else {
           shoulder.set(-side*.215,1.427,dominant?-.004:.047-radio*.055);
           if(!dominant&&shouldered)shoulder.set(.200,1.431,.073);
@@ -332,7 +355,7 @@ export function createArmRig(parent, {uniform,webbing,vest}, view=false, articul
           handRotation.slerp(contactRotation, reloadHand.weight);
           release = reloadHand.weight;
         }
-        setFingerPose(fitted,release,press);
+        setFingerPose(fitted,release,press,wrap);
         hand.scale.setScalar(handScale);
         locateElbow(handScale,shouldered&&!dominant);
         if(wristFollow>0){

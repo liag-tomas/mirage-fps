@@ -5,6 +5,16 @@ export { THREE };
 export const clamp = THREE.MathUtils.clamp;
 export const damp = (a, b, speed, dt) => THREE.MathUtils.lerp(a, b, 1 - Math.exp(-speed * dt));
 
+export function smoothRingNormals(normals, rows, segments, seam = new THREE.Vector3()) {
+  for (let row = 0; row < rows; row++) {
+    const start = row * (segments + 1), end = start + segments;
+    seam.set(normals.getX(start) + normals.getX(end), normals.getY(start) + normals.getY(end),
+      normals.getZ(start) + normals.getZ(end)).normalize();
+    normals.setXYZ(start, seam.x, seam.y, seam.z);
+    normals.setXYZ(end, seam.x, seam.y, seam.z);
+  }
+}
+
 export function makeRenderer(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.65));

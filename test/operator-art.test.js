@@ -198,17 +198,97 @@ test('the rendered M4 gloves meet the actual grip, trigger and handguard in both
       const guard=surface(gun,gun,[x,-.09,z],[0,1,0]),palm=surface(gun,left,[x,.008,z],[0,-1,0]);
       assert.ok(Math.abs(guard.y-palm.y)<.008,'palm supports the front half from below');
     }
-    const maxSide=surface(gun,gun,[.14,.016,-.262],[-1,0,0]).x;
-    for(const name of ['index','middle','ring','little']){
-      const digit=root.getObjectByName('Left '+name), point=new THREE.Vector3();
-      let outer=-Infinity;
-      for(let i=0;i<digit.geometry.attributes.position.count;i++){
-        gun.worldToLocal(digit.localToWorld(digit.getVertexPosition(i,point)));
-        outer=Math.max(outer,point.x);
+    if (root === actor.root) {
+      const maxSide=surface(gun,gun,[.14,.016,-.262],[-1,0,0]).x;
+      for(const name of ['index','middle','ring','little']){
+        const digit=root.getObjectByName('Left '+name), point=new THREE.Vector3();
+        let outer=-Infinity;
+        for(let i=0;i<digit.geometry.attributes.position.count;i++){
+          gun.worldToLocal(digit.localToWorld(digit.getVertexPosition(i,point)));
+          outer=Math.max(outer,point.x);
+        }
+        assert.ok(outer<maxSide+.007,'third-person fingertips hug the lower edge');
       }
-      assert.ok(outer<maxSide+.007,'gloved fingertips hug the lower edge');
     }
   }
+});
+
+test('the first-person support hand wraps the M4 handguard through aim and after reload', () => {
+  const root = new THREE.Group(), arms = new THREE.Group(), gun = makeWeapon('m4a1');
+  gun.scale.setScalar(.79);
+  root.add(arms, gun);
+  const rig = createFirstPersonArms(arms), magazine = createMagazineAnimation(gun);
+  const hands = ['Left','Right'].map((side, i) => ({
+    side,
+    palm: arms.getObjectByName(side + ' palm'),
+    positions: arms.getObjectByName(side + ' combat sleeve').geometry.getAttribute('position'),
+    alignment: i === 0 ? .82 : .69,
+  }));
+  const point = new THREE.Vector3(), direction = new THREE.Vector3();
+  function forearmRing(positions, row, center = new THREE.Vector3()) {
+    for (let side = 0; side < 20; side++) center.add(point.fromBufferAttribute(positions, row * 21 + side));
+    return center.multiplyScalar(1 / 20);
+  }
+
+  function pose(aim, reload = 0, aspect = 16 / 9) {
+    poseViewWeapon(gun,{aim,bob:0,bobScale:0,turnX:0,turnY:0,kick:0,reload,switching:0,aspect});
+    rig.update(gun, undefined, {reloadHand:magazine(reload)});
+    root.updateMatrixWorld(true);
+  }
+
+  function checkFingertips() {
+    for (const name of ['index','middle','ring','little','thumb']) {
+      const digit = arms.getObjectByName('Left ' + name);
+      const tip = gun.worldToLocal(digit.localToWorld(tipOf(digit, point)));
+      const wraps = name === 'thumb' ? tip.x < -.025 && tip.z < -.295 : tip.x > .019 && tip.y > .019;
+      assert.ok(wraps, name + ' wraps its side');
+      const center = new THREE.Vector3(0, .016, tip.z);
+      const outward = direction.subVectors(tip, center).normalize();
+      const outer = center.clone().addScaledVector(outward, .14);
+      const guard = surface(gun, gun, outer.toArray(), outward.clone().negate().toArray());
+      assert.ok(tip.distanceTo(guard) < .005, name + ' tip lies against the guard');
+    }
+  }
+
+  for (const aspect of [1.15, 16 / 9, 21 / 9]) {
+    const previous = new Map();
+    for (let i = 0; i <= 20; i++) {
+      pose(i / 20, 0, aspect);
+      for (const {side, palm, positions, alignment} of hands) {
+        const nearElbow = forearmRing(positions, 9), nearWrist = forearmRing(positions, 11);
+        const wristAxis = direction.set(0,1,0).applyQuaternion(palm.quaternion);
+        const forearm = nearElbow.clone().sub(nearWrist).normalize();
+        assert.ok(wristAxis.dot(forearm) > alignment, side + ' wrist stays in line with the forearm');
+        const past = previous.get(side);
+        if (past) assert.ok(nearElbow.distanceTo(past) < .024, side + ' elbow stays steady during aim');
+        previous.set(side, nearElbow);
+      }
+      if (i === 0 || i === 20) checkFingertips();
+    }
+  }
+  const ray = new THREE.Raycaster();
+  for (const reload of [.28, .61, .93, 1]) {
+    pose(0, reload);
+    for (const {side, palm} of hands) {
+      const shell = palm.getObjectByName('Glove shell');
+      assert.ok(shell.material.map && shell.material.bumpMap, side + ' glove has fabric and relief maps');
+      for (const name of ['index','middle','ring','little','thumb']) {
+        const digit = arms.getObjectByName(side + ' ' + name);
+        const uv = digit.geometry.getAttribute('uv');
+        const rootRing = new THREE.Vector3();
+        let i = 0;
+        while (uv.getY(i) === 0 && uv.getX(i) < 1) rootRing.add(digit.getVertexPosition(i++, point));
+        rootRing.multiplyScalar(1 / i);
+        for (const facing of [-1,1]) {
+          const start = rootRing.clone().addScaledVector(direction.set(0,0,facing), .070);
+          ray.set(shell.localToWorld(start), direction.negate().transformDirection(shell.matrixWorld));
+          const hit = ray.intersectObject(shell, false)[0];
+          assert.ok(hit && hit.distance < .070 * gun.scale.x, side + ' ' + name + ' starts inside the palm');
+        }
+      }
+    }
+  }
+  checkFingertips();
 });
 
 test('the shouldered M4 stays within the support arm’s reach while standing, crouching, and aiming',()=>{
