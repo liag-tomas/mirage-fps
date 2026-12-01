@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Game } from '../src/game.js';
-import { LOCATIONS } from '../src/valley-layout.js';
+import { LOCATIONS, TRAIL, WAYPOINTS, terrainHeight } from '../src/valley-layout.js';
 
 // Exercise the actual game rules with a lightweight DOM adapter. No mocked
 // damage, movement, inventory, ray intersection or mission logic is used.
@@ -25,11 +25,11 @@ globalThis.innerWidth=1440;globalThis.innerHeight=900;
 const timeout=globalThis.setTimeout;
 globalThis.setTimeout=(fn,delay)=>{const timer=timeout(fn,delay);timer.unref();return timer;};
 
-function setup(equipped='m4a1'){
+function setup(equipped='m4a1',layout={}){
  const scene=new THREE.Scene();
  const floor=new THREE.Mesh(new THREE.PlaneGeometry(800,800).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial());floor.position.y=-.04;scene.add(floor);scene.updateMatrixWorld(true);
  const world={scene,colliders:[],solids:[floor],mapObjects:[],interactables:[],heightAt:()=>0,
-   locations:{...LOCATIONS,spawn:{x:0,z:48}}};
+   locations:{...LOCATIONS,spawn:{x:0,z:48}},...layout};
  let result,pauseCount=0;
  const audio={init(){},volume(){},click(){},shot(){},hit(){},step(){},objective(){},tone(){}};
  const game=new Game(world,{domElement:{requestPointerLock(){}}},audio,{notify(){},pause(){pauseCount++;},finish:r=>result=r});
@@ -272,6 +272,36 @@ test('mission rules enforce rescue → plant → extract and reject duplicate re
  game.performInteraction({type:'hostage',civilian:hostages[0]});assert.equal(game.stats.hostages,3);assert.equal(game.score,600);
  game.performInteraction({type:'bomb'});assert.equal(game.bombPlanted,true);assert.equal(game.score,950);
  game.performInteraction({type:'exit'});assert.equal(game.running,false);assert.equal(state.result.success,true);assert.equal(state.result.score,1450);
+});
+
+test('mission distance tracks a fixed objective from landing and switches after each completed stage',()=>{
+ const {game}=setup('m4a1',{
+  locations:LOCATIONS,route:TRAIL,waypoints:WAYPOINTS,heightAt:terrainHeight,
+  insertion:{x:-109,z:202,drop:21,duration:4.3},
+ });
+ const reading=document.getElementById('mission-distance');
+ const marker=document.getElementById('objective-marker');
+ const expected=({x,z})=>`${Math.round(game.player.position.distanceTo(new THREE.Vector3(x,terrainHeight(x,z),z)))} m`;
+ step(game,4.4);
+ assert.equal(game.player.grounded,true);
+ assert.match(document.getElementById('route-instruction').textContent,/观察点/);
+ assert.equal(reading.textContent,'365 m');
+ assert.match(marker.innerHTML,/<b>A<\/b><span>365 m<\/span>/);
+ game.keys.add('KeyW');step(game,2);game.keys.clear();
+ assert.equal(reading.textContent,expected(LOCATIONS.hostages));
+ assert.ok(parseInt(reading.textContent)<365);
+
+ game.yaw+=Math.PI;step(game,.1);
+ assert.equal(marker.style.display,'none');
+ assert.equal(reading.textContent,expected(LOCATIONS.hostages));
+
+ for(let i=0;i<3;i++){
+  game.performInteraction({type:'hostage',civilian:{index:i,rescued:false}});
+  game.updateObjectiveMarkers();
+  assert.equal(reading.textContent,expected(i===2?LOCATIONS.bomb:LOCATIONS.hostages));
+ }
+ game.performInteraction({type:'bomb'});game.updateObjectiveMarkers();
+ assert.equal(reading.textContent,expected(LOCATIONS.exit));
 });
 
 test('changing interaction target resets the hold duration',()=>{

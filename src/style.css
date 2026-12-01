@@ -42,3 +42,8 @@
   line-height: 1.45;
 }
 .route-instruction:empty { display: none; }
+#mission-distance {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

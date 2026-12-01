@@ -2,7 +2,7 @@ import { THREE, WORLD_FAR, clamp, damp, disposeWeapon } from './rendering.js';
 import { makeWeapon } from './weapons.js';
 import { createFirstPersonArms, makeSoldier } from './human.js';
 import { createCivilian } from './world.js';
-import { BOUNDS, CIVILIAN_SPAWNS, ENEMY_SPAWNS, LOCATIONS, nearestTrail } from './valley-layout.js';
+import { BOUNDS, CIVILIAN_SPAWNS, ENEMY_SPAWNS, LOCATIONS } from './valley-layout.js';
 import { trackSun } from './valley-light.js';
 import { createCanopy, updateDescent } from './valley-insertion.js';
 import { drawValleyBase } from './valley-map.js';
@@ -29,7 +29,6 @@ export class Game {
     this.locations=world.locations??LOCATIONS;
     this.bounds=world.bounds??BOUNDS;
     this.waypoints=world.waypoints??[];
-    this.trailSample={};
     this.camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.045,WORLD_FAR);this.camera.rotation.order='YXZ';this.scene.add(this.camera);
     this.viewScene = new THREE.Scene();
     this.viewScene.environment = this.scene.environment;
@@ -94,7 +93,7 @@ export class Game {
   start(profile,settings) {
     this.profile=profile;this.settings=settings;this.primary=profile.equipped;this.attachments=profile.mods[this.primary]||{};
     const {x,z}=this.locations.spawn;
-    this.inserting=Boolean(this.world.insertion);this.routeStage=0;this.routeGuide=null;this.minimapTimer=0;
+    this.inserting=Boolean(this.world.insertion);this.routeStage=0;this.minimapTimer=0;
     this.player={position:new THREE.Vector3(x,this.heightAt(x,z),z),velocity:new THREE.Vector3(),height:1.7,hp:100,grounded:!this.inserting,vertical:0};
     this.yaw=0;this.pitch=0;this.recoil=0;this.recoilSide=0;this.weaponKick=0;this.bob=0;this.viewStride=0;this.viewTurnX=0;this.viewTurnY=0;this.viewYaw=0;this.viewPitch=0;this.lastStep=0;this.stance='站立';this.ads=false;this.adsBlend=0;this.firing=false;this.triggerPressed=false;
     this.elapsed=0;this.shotTimer=0;this.reloadTimer=0;this.switchTimer=0;this.supplyTimer=0;this.lastDamage=-10;this.lastShot=-10;this.streak=0;this.lastKill=-10;this.score=0;
@@ -112,7 +111,7 @@ export class Game {
     if(this.inserting){this.yaw=-.33;this.pitch=-.17;this.updateInsertion(0);}
     this.running=true;this.active=true;this.paused=false;this.audio.init();this.audio.volume(settings.sound);this.requestLock();
     this.callbacks.notify(this.inserting?'即将着陆 · 巴什南谷':'行动开始 · 前往拘留区');
-    this.updateObjectives();this.updateHUD();this.drawMinimap();
+    this.updateObjectives();this.updateRoute();this.updateObjectiveMarkers();this.updateHUD();this.drawMinimap();
   }
   requestLock(){
     this.ignoreUnlock=false;
@@ -256,7 +255,7 @@ export class Game {
     this.applyLookInput(dt);
     if(this.keys.has('ArrowLeft'))this.yaw+=dt*1.5;if(this.keys.has('ArrowRight'))this.yaw-=dt*1.5;if(this.keys.has('ArrowUp'))this.pitch=clamp(this.pitch+dt,-1.42,1.42);if(this.keys.has('ArrowDown'))this.pitch=clamp(this.pitch-dt,-1.42,1.42);
     if(this.inserting){
-      this.updateInsertion(this.elapsed);this.updateRoute();this.updateHUD();this.tickMinimap(dt);
+      this.updateInsertion(this.elapsed);this.updateRoute();this.updateObjectiveMarkers();this.updateHUD();this.tickMinimap(dt);
       return;
     }
     const p=this.player,keys=this.keys,crouch=keys.has('KeyC')||keys.has('ControlLeft'),quiet=keys.has('ShiftLeft')||keys.has('ShiftRight');
@@ -552,14 +551,19 @@ export class Game {
     this.updateObjectives();
   }
   updateObjectives(){
-    const list=document.getElementById('mission-items');if(list)list.innerHTML=`<div class="${this.stats.hostages===3?'complete':'current'}"><span>01</span><p>解救萨拉平民 <b>${this.stats.hostages}/3</b></p><i>${this.stats.hostages===3?'✓':'○'}</i></div><div class="${this.bombPlanted?'complete':this.stats.hostages===3?'current':''}"><span>02</span><p>摧毁通信中枢</p><i>${this.bombPlanted?'✓':'○'}</i></div><div class="${this.bombPlanted?'current':''}"><span>03</span><p>返回 GPE 撤离点</p><i>○</i></div>`;
+    const rescued=this.stats.hostages===3,planted=this.bombPlanted;
+    const activeDistance='<i id="mission-distance"></i>';
+    const list=document.getElementById('mission-items');
+    if(list)list.innerHTML=`
+      <div class="${rescued?'complete':'current'}"><span>01</span><p>解救萨拉平民 <b>${this.stats.hostages}/3</b></p>${rescued?'<i>✓</i>':activeDistance}</div>
+      <div class="${planted?'complete':rescued?'current':''}"><span>02</span><p>摧毁通信中枢</p>${planted?'<i>✓</i>':rescued?activeDistance:'<i>○</i>'}</div>
+      <div class="${planted?'current':''}"><span>03</span><p>返回 GPE 撤离点</p>${planted?activeDistance:'<i>○</i>'}</div>`;
     document.getElementById('bomb-countdown')?.classList.toggle('visible',this.bombPlanted);
   }
   updateRoute(){
-    const p=this.player.position,route=this.world.route;
+    const p=this.player.position;
     if(this.inserting){setText('route-instruction','降落中 · 巴什南谷');return;}
-    if(!route)return;
-    const sample=nearestTrail(p.x,p.z,this.trailSample);
+    if(!this.waypoints.length)return;
     const finalGate=this.waypoints.at(-1);
     if(this.stats.hostages||finalGate&&p.z<finalGate.z-10)this.routeStage=this.waypoints.length;
     for(let i=this.routeStage;i<this.waypoints.length;i++){
@@ -570,21 +574,31 @@ export class Game {
       }
     }
     const next=this.waypoints[this.routeStage];
-    this.routeGuide=next&&sample.distance<22?route[Math.min(route.length-1,Math.floor(sample.index)+8)]:next;
     setText('route-instruction',next?.task??(this.bombPlanted?'返回货运站 GPE 撤离点':'尖塔哨所 · 前往当前任务点'));
   }
   objective(){
-    if(this.routeGuide)return ['◇',this.routeGuide];
     if(this.stats.hostages<3)return ['A',this.locations.hostages];
     if(!this.bombPlanted)return ['B',this.locations.bomb];
     return ['C',this.locations.exit];
   }
   updateObjectiveMarkers(){
     const [type,loc]=this.objective();
-    const v=new THREE.Vector3(loc.x,this.heightAt(loc.x,loc.z)+2.2,loc.z),distance=v.distanceTo(this.player.position);
-    const direction=v.clone().sub(this.camera.position),forward=new THREE.Vector3();this.camera.getWorldDirection(forward);
-    v.project(this.camera);const marker=document.getElementById('objective-marker');
-    if(marker){const visible=direction.dot(forward)>0&&v.x>-.9&&v.x<.9&&v.y>-.8&&v.y<.8;marker.style.display=visible?'flex':'none';marker.style.left=`${(v.x*.5+.5)*100}%`;marker.style.top=`${(-v.y*.5+.5)*100}%`;marker.innerHTML=`<b>${type}</b><span>${Math.round(distance)} m</span>`;}
+    const point=new THREE.Vector3(loc.x,this.heightAt(loc.x,loc.z),loc.z);
+    const distance=`${Math.round(point.distanceTo(this.player.position))} m`;
+    setText('mission-distance',distance);
+
+    const marker=document.getElementById('objective-marker');
+    if(!marker)return;
+    point.y+=2.2;
+    const direction=point.clone().sub(this.camera.position);
+    const facing=direction.dot(this.camera.getWorldDirection(new THREE.Vector3()))>0;
+    point.project(this.camera);
+    const visible=facing&&Math.abs(point.x)<.9&&Math.abs(point.y)<.8;
+    marker.style.display=visible?'flex':'none';
+    if(!visible)return;
+    marker.style.left=`${(point.x*.5+.5)*100}%`;
+    marker.style.top=`${(-point.y*.5+.5)*100}%`;
+    marker.innerHTML=`<b>${type}</b><span>${distance}</span>`;
   }
   updateEffects(dt){
     for(let i=this.effects.length-1;i>=0;i--){
