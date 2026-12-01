@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Game } from '../src/game.js';
+import { LOCATIONS } from '../src/valley-layout.js';
 
 // Exercise the actual game rules with a lightweight DOM adapter. No mocked
 // damage, movement, inventory, ray intersection or mission logic is used.
@@ -27,7 +28,8 @@ globalThis.setTimeout=(fn,delay)=>{const timer=timeout(fn,delay);timer.unref();r
 function setup(equipped='m4a1'){
  const scene=new THREE.Scene();
  const floor=new THREE.Mesh(new THREE.PlaneGeometry(800,800).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial());floor.position.y=-.04;scene.add(floor);scene.updateMatrixWorld(true);
- const world={scene,colliders:[],solids:[floor],mapObjects:[],interactables:[]};
+ const world={scene,colliders:[],solids:[floor],mapObjects:[],interactables:[],heightAt:()=>0,
+   locations:{...LOCATIONS,spawn:{x:0,z:48}}};
  let result,pauseCount=0;
  const audio={init(){},volume(){},click(){},shot(){},hit(){},step(){},objective(){},tone(){}};
  const game=new Game(world,{domElement:{requestPointerLock(){}}},audio,{notify(){},pause(){pauseCount++;},finish:r=>result=r});
