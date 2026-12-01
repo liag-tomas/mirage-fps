@@ -145,9 +145,12 @@ const cuffBands = [[.044,.025,.021],[.035,.023,.016]];
 
 function fittedSleeve(parent, uniform, cuffMaterial, label, view) {
   const sides = 20;
-  const shoulders = view ? upperSleeveBands : uniformShoulderBands;
-  const forearms = view ? forearmSleeveBands : uniformForearmBands;
-  const bands = [...shoulders, ...elbowSleeveBands, ...forearms, ...wristBands, ...cuffBands];
+  const textured=Boolean(uniform.normalMap);
+  const shoulders=view?upperSleeveBands:uniformShoulderBands;
+  const elbowBands=textured?[[.22,.059,.054],[.39,.062,.056],[.56,.057,.050],[.71,.063,.055],[.87,.057,.052]]:elbowSleeveBands;
+  const forearms=textured?[[.24,.057,.052],[.33,.059,.053],[.43,.050,.046],
+    [.53,.052,.047],[.61,.042,.039],[.69,.040,.036]]:view?forearmSleeveBands:uniformForearmBands;
+  const bands = [...shoulders, ...elbowBands, ...forearms, ...wristBands, ...cuffBands];
   const geometry = shape(bands.map(([,width,depth],i) => [-i,width,depth]), sides, .024);
   const position = geometry.getAttribute('position').setUsage(THREE.DynamicDrawUsage);
   const normal = geometry.getAttribute('normal').setUsage(THREE.DynamicDrawUsage);
@@ -192,7 +195,7 @@ function fittedSleeve(parent, uniform, cuffMaterial, label, view) {
     bendStart.copy(center);
     bendEnd.lerpVectors(elbow, wrist, forearms[0][0]);
     bendExit.subVectors(bendEnd, elbow);
-    for (const [t] of elbowSleeveBands) {
+    for (const [t] of elbowBands) {
       center.copy(bendStart).multiplyScalar((1-t)**2).addScaledVector(elbow, 2*t*(1-t)).addScaledVector(bendEnd, t*t);
       direction.slerpQuaternions(upper, lower, t);
       axis.subVectors(elbow, bendStart).multiplyScalar(1-t).addScaledVector(bendExit, t).normalize();

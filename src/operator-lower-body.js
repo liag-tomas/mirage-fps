@@ -31,6 +31,14 @@ const calves = [
   [.67, .063, .061, .030],
   [.86, .055, .053, .035],
 ];
+const tailoredThighs = [
+  [.36,.103,.103,.021],[.47,.101,.097,.023],[.58,.094,.093,.029],
+  [.70,.088,.088,.021],[.79,.083,.086,.046],[.85,.081,.080,.053],[.94,.078,.079,.038],
+];
+const tailoredCalves = [
+  [.11,.071,.075,.047],[.23,.078,.075,.036],[.34,.071,.072,.049],
+  [.46,.071,.067,.020],[.58,.065,.065,.037],[.73,.061,.054,.032],[.89,.056,.053,.035],
+];
 // Cuff heights are relative to the boot so the cloth follows the collar.
 const cuffs = [
   [.199, .054, .052, .040],
@@ -73,13 +81,14 @@ function trouserMaterial(uniform) {
   return material;
 }
 
-export function createLobbyTrousers(parent, material) {
-  const positions = [], uvs = [], indices = [], waist = [];
+export function createLobbyTrousers(parent, material, tailored=false) {
+  const positions = [], uvs = [], indices = [], waist = [], shade=[];
   const half = trouserSegments / 2;
-  function addVertex(x, y, z) {
+  function addVertex(x, y, z, tone=1) {
     const index = positions.length / 3;
     positions.push(x, y, z);
     uvs.push(x * 2 + .5, y * 2);
+    if(tailored)shade.push(tone,tone,tone);
     return index;
   }
   function waistVertex(x, y, z, followsTorso) {
@@ -126,11 +135,15 @@ export function createLobbyTrousers(parent, material) {
         const vertices = [];
         for (let j = 0; j < trouserSegments; j++) {
           const angle = j / trouserSegments * Math.PI * 2;
-          const wave = Math.sin(3 * angle + phase) + .40 * Math.sin(7 * angle - phase);
-          const radius = 1 + fold * wave;
+          const wave=tailored
+            ? Math.sin(2*angle+phase) + .48*Math.sin(5*angle-phase*.8) + .24*Math.sin(9*angle+phase*.6)
+            : Math.sin(3 * angle + phase) + .40 * Math.sin(7 * angle - phase);
+          const radius=1+fold*wave*(tailored?1.24:1);
           const offset = new THREE.Vector3(side * Math.sin(angle) * width * radius,
             width * fold * wave, Math.cos(angle) * depth * radius);
-          const index = addVertex(restX + offset.x, restY + offset.y, offset.z);
+          const seam=(angle-1.57)/.105;
+          const outside=tailored?Math.exp(-seam*seam):0;
+          const index=addVertex(restX+offset.x,restY+offset.y,offset.z,1+fold*Math.min(0,wave)*1.4-.078*outside);
           vertices.push({ index, offset });
         }
         const ring = vertices.map(({ index }) => index);
@@ -140,9 +153,9 @@ export function createLobbyTrousers(parent, material) {
       });
     }
     return {
-      thighBands: makeBands(thighs, .88, .453),
+      thighBands: makeBands(tailored?tailoredThighs:thighs, .88, .453),
       kneeBands: makeBands(knees, .88, .453),
-      calfBands: makeBands(calves, .453, .015 + cuffs[0][0]),
+      calfBands: makeBands(tailored?tailoredCalves:calves, .453, .015 + cuffs[0][0]),
       cuffBands: makeBands(cuffs, .015, 1.015),
       thighRotation: new THREE.Quaternion(),
       calfRotation: new THREE.Quaternion(),
@@ -159,8 +172,13 @@ export function createLobbyTrousers(parent, material) {
   geometry.setAttribute('clothPosition', coordinates.clone().setUsage(THREE.StaticDrawUsage));
   geometry.setAttribute('clothNormal', normals.clone());
   normals.setUsage(THREE.DynamicDrawUsage);
-  const mesh = piece(parent, geometry, trouserMaterial(material));
-  mesh.name = 'Lobby trousers';
+  const fabric=trouserMaterial(material);
+  if(tailored){
+    geometry.setAttribute('color',new THREE.Float32BufferAttribute(shade,3));
+    fabric.vertexColors=true;
+  }
+  const mesh=piece(parent,geometry,fabric);
+  mesh.name=tailored?'VIPER contoured combat trousers':'Lobby trousers';
 
   const center = new THREE.Vector3(), point = new THREE.Vector3(), axis = new THREE.Vector3();
   const torsoPoint = new THREE.Vector3(), hipOffset = new THREE.Vector3(), collar = new THREE.Vector3();
