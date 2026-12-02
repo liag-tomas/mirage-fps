@@ -296,18 +296,92 @@ def add_knee(name, side, material):
             pad(name + " low-profile rivet", (x,y,z+.002), (.004,.004,.002), .001, material["hardware"]),
         ])
     for sign in (-1, 1):
-        result.append(pad(name + " elastic retaining tab", (sign*.061,.004,-.013), (.020,.026,.060), .004, material["woven"]))
+        for height, angle in ((.038,.87),(-.041,.98)):
+            def tab(u,v):
+                arc=interp(angle,2.06,u)
+                return sign*.078*math.sin(arc), height+(v-.5)*.021-.007*u, .064*math.cos(arc)-.043
+            result.append(grid(name + " folded knee retainer",tab,material["strap"],14,3,reverse=sign<0))
+            for edge in (.12,.88):
+                result.append(curve(name + " knee retainer selvage",[tab(i/10,edge) for i in range(11)],
+                                    .0009,material["thread"],resolution=2))
+            x,y,z=tab(.37,.5)
+            result.append(pad(name + " guard side ladderlock",(x,y,z),(.012,.024,.032),.003,
+                              material["rubber"],sign*.16))
     return result
+
+
+def thigh_bands(name, side, material):
+    """Two draped bands around the leg beneath the asymmetric equipment."""
+    parts=[]
+    for center,width,x_radius,z_radius in ((.026,.028,.112,.109),(-.061,.031,.102,.097)):
+        def point(angle,v,raised=0):
+            sin,cos=math.sin(angle),math.cos(angle)
+            rim=raised + .0018*math.sin(math.pi*v) + .0013*math.sin(angle*4)
+            # The inner thigh is flatter than the outer muscle profile.
+            inner=.009*ease(-sin*1.7)
+            x=side*(-.092+(x_radius+rim-inner)*sin)
+            y=center+(v-.5)*width+.013*sin-.003*math.sin(angle*2)
+            z=(z_radius+rim)*cos
+            return x,y,z
+        parts.append(grid(name+" contoured thigh webbing",lambda u,v:point((u-.5)*TAU,v),
+                          material["strap"],48,5,reverse=side<0,uv_scale=(4,.75)))
+        for edge in (.08,.91):
+            samples=[point(i*TAU/40,edge,.0006) for i in range(41)]
+            parts.append(curve(name+" woven selvage",samples,.00078,material["thread"],resolution=2))
+        # The folded tail passes back through a raised buckle with a visible split.
+        angle=.38 if center>0 else .25
+        tail=lambda u,v:point(angle+.78*u,.17+.67*v,.0023)
+        parts.append(grid(name+" retained webbing tail",tail,material["lace"],16,4,reverse=side<0))
+        x,y,z=point(angle,.50,.007)
+        turn=-side*angle
+        parts.append(pad(name+" quick-release buckle body",(x,y,z),(.035,.031,.013),.004,
+                         material["shell"],turn))
+        for sign in (-1,1):
+            parts.append(pad(name+" buckle hinge",(x+sign*.009,y,z+.006),(.004,.022,.004),.001,
+                             material["hardware"],turn))
+        parts.append(pad(name+" recessed buckle center",(x,y,z+.007),(.015,.014,.002),.001,
+                         material["rubber"],turn))
+        for i in range(9):
+            u=(i+.28)/9
+            parts.append(curve(name+" tail box stitch",[tail(u,.12),tail(u+.04,.12)],
+                               .00036,material["thread"],rounded=False))
+    return parts
+
+
+def add_field_case(name, side, material):
+    """An asymmetric molded organizer for the operator's field tools."""
+    parts=[]
+    def panel(label,x,y,z,w,h,d,radius,role,turn=0):
+        parts.append(pad(name+" "+label,(side*x,y,z),(w,h,d),radius,material[role],side*turn))
+
+    panel("reinforced mounting tongue",.009,.070,-.032,.020,.056,.043,.005,"strap")
+    panel("textile case backer",.014,-.002,.003,.034,.208,.108,.009,"woven",-.08)
+    panel("molded equipment case",.038,-.003,.007,.049,.169,.093,.012,"case",-.08)
+    panel("rubber case perimeter gasket",.061,-.004,.007,.008,.146,.081,.003,"rubber",-.08)
+    panel("inset equipment cover",.066,-.004,.007,.006,.133,.072,.002,"case")
+    panel("case hinge spine",.053,-.009,-.043,.027,.125,.012,.003,"shell")
+    for y in (-.049,-.019,.012,.041):
+        panel("low-profile cover ribs",.071,y,.010,.004,.003,.065,.001,"shell")
+    for y in (-.059,.051):
+        panel("corner retention catch",.049,y,.052,.026,.033,.011,.004,"shell",-.07)
+        panel("catch pin",.058,y+.003,.058,.010,.006,.003,.001,"hardware",-.07)
+    panel("serial tab inset",.068,.035,-.010,.005,.031,.042,.002,"rubber")
+    panel("worn ochre identification strip",.072,.038,-.010,.002,.008,.028,.001,"marker")
+    parts.append(curve(name+" soft pull loop",[(side*.024,.071,-.033),(side*.029,.088,-.034),
+                       (side*.047,.100,-.028),(side*.063,.093,-.016),(side*.057,.073,-.011)],
+                       .003,material["lace"],resolution=3))
+    parts.extend(thigh_bands(name,side,material))
+    return parts
 
 
 def add_cargo(name, side, material):
     # Soft gusseted pouch, with seams lying on its loaded, asymmetric silhouette.
     profile = [
-        (-.074,.041,.020,.017),(-.067,.053,.027,.014),(-.039,.056,.047,.014),
-        (.005,.061,.049,.016),(.048,.054,.041,.017),(.063,.052,.030,.012),
-        (.069,.042,.022,.009),
+        (-.085,.041,.020,.017),(-.078,.053,.029,.014),(-.045,.058,.051,.014),
+        (.005,.064,.057,.019),(.056,.059,.052,.017),(.077,.054,.035,.012),
+        (.083,.046,.024,.009),
     ]
-    broad = 1 if side < 0 else .88
+    broad = 1.02
 
     def body(u,v):
         angle = (u-.5)*TAU
@@ -340,10 +414,26 @@ def add_cargo(name, side, material):
     for index in range(18):
         a,b = flap((index+.20)/18,.16),flap((index+.68)/18,.16)
         result.append(curve(name + " flap stitches", [a,b], .00033, material["thread"], False))
-    result.append(pad(name + " woven strap end", (side*.053,.020,.004), (.006,.063,.018), .003, material["lace"]))
-    result.append(pad(name + " buckle housing", (side*.057,.015,.005), (.010,.023,.025), .004, material["shell"]))
-    result.append(pad(name + " inset buckle latch", (side*.0625,.017,.004), (.003,.011,.013), .0014, material["hardware"]))
+    result.append(pad(name + " woven strap end", (side*.064,.020,.004), (.006,.063,.018), .003, material["lace"]))
+    result.append(pad(name + " buckle housing", (side*.068,.015,.005), (.010,.024,.025), .004, material["shell"]))
+    result.append(pad(name + " inset buckle latch", (side*.074,.017,.004), (.003,.011,.013), .0014, material["hardware"]))
     result.append(pad(name + " belt loop", (-side*.020,.036,-.043), (.014,.094,.019), .004, material["lace"]))
+    zipper=[body(.32+.36*i/30,.63+.022*math.sin(i/30*math.pi)) for i in range(31)]
+    result.append(curve(name+" forward-facing access zipper",[(x+side*.003,y,z) for x,y,z in zipper],
+                        .0019,material["rubber"],resolution=2))
+    for i in range(27):
+        x,y,z=zipper[i]
+        result.append(pad(name+" zipper coils",(x+side*.004,y,z),(.002,.0025,.0015),.0004,
+                          material["hardware"]))
+    x,y,z=zipper[-4]
+    result.append(curve(name+" orange fabric extraction pull",[(x+side*.004,y,z+.004),
+                        (x+side*.009,y-.011,z+.008),(x+side*.003,y-.024,z+.016)],
+                        .0028,material["accent"],resolution=3))
+    result.append(pad(name+" pouch service tape",(side*.044,-.034,.057),(.024,.024,.005),.003,
+                      material["case"],side*.11))
+    result.append(pad(name+" rescue identifier",(side*.046,-.031,.060),(.013,.006,.002),.001,
+                      material["marker"],side*.11))
+    result.extend(thigh_bands(name,side,material))
     return result
 
 
@@ -358,10 +448,17 @@ def build_legs():
         "woven": finish("Sewn cordura panels", "#44463d", .93, surface="nylon"),
         "hardware": finish("Oxidized hardware", "#62675d", .55, .56, "metal"),
         "shell": finish("Low-sheen knee protector", "#353b39", .62, surface="polymer"),
+        "strap": finish("Reinforced thigh webbing", "#333b33", .94, surface="nylon"),
+        "case": finish("Grained graphite equipment shell", "#3f4747", .76, surface="polymer"),
+        "accent": finish("Weathered orange pull tab", "#ad653d", .93, surface="cloth"),
+        "marker": finish("Dull rescue label", "#8b7954", .93, surface="cloth"),
     }
     slots = {}
     for side,name in [(-1,"l"),(1,"r")]:
         slots["boot_"+name] = add_boot("Boot "+name.upper(),side,material)
         slots["knee_"+name] = add_knee("Knee "+name.upper(),side,material)
-        slots["cargo_"+name] = add_cargo("Cargo "+name.upper(),side,material)
+        if side < 0:
+            slots["cargo_"+name] = add_field_case("Field kit",side,material)
+        else:
+            slots["cargo_"+name] = add_cargo("Rescue pouch",side,material)
     return slots

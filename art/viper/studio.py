@@ -3,7 +3,7 @@ from math import cos, pi, sin
 
 import bmesh
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Vector
 
 from materials import finish
 
@@ -72,36 +72,6 @@ def apply_images(material, color_path, normal_path, strength=.65):
     links.new(mapping.outputs["Normal"], shader.inputs["Normal"])
 
 
-def face_scan(folder):
-    bpy.ops.import_scene.gltf(filepath=str(folder / "head.glb"))
-    scan = next(obj for obj in bpy.context.selected_objects if obj.type == "MESH")
-    scan.name = "Existing head scan under the mask"
-    skin = finish("Existing skin scan", "#b78e77", .84, surface="plain")
-    apply_images(skin, folder / "skin.jpg", folder / "skin-normal.jpg", .57)
-    scan.data.materials.clear()
-    scan.data.materials.append(skin)
-    edit = bmesh.new()
-    edit.from_mesh(scan.data)
-
-    def smooth(v, a, b):
-        t = max(0, min(1, (v-a)/(b-a)))
-        return t*t*(3-2*t)
-
-    bmesh.ops.delete(edit, geom=[v for v in edit.verts if v.co.z < -1.24], context="VERTS")
-    for vertex in edit.verts:
-        x, raw_depth, height = vertex.co
-        x, y, z = .049*x+.004, .051*height+1.626, -.049*raw_depth-.023
-        taper, covered = smooth(y, 1.555, 1.608), smooth(y, 1.646, 1.678)*(1-smooth(y, 1.702, 1.732))
-        z = -.022+(z+.022)*(.69+.31*taper)-.012*covered*smooth(z, .062, .103)
-        vertex.co = point(x*(.76+.24*taper), y, z)
-    edit.to_mesh(scan.data)
-    edit.free()
-    scan.matrix_world = Matrix.Identity(4)
-    for face in scan.data.polygons:
-        face.use_smooth = True
-    return scan
-
-
 def trousers(surface):
     segments=40
     vertices, faces = [], []
@@ -163,7 +133,7 @@ def trousers(surface):
     bpy.context.collection.objects.link(obj)
 
 
-def build_studio(root, uniform_folder, head_drop):
+def build_studio(uniform_folder):
     uniform=finish("Field uniform, color and thread", "#4e5551", .89, surface="plain")
     apply_images(uniform,uniform_folder / "uniform.png",uniform_folder / "uniform-normal.png")
     glove=finish("Glove grain", "#3a3f3a", .88, surface="leather")
@@ -198,7 +168,6 @@ def build_studio(root, uniform_folder, head_drop):
                  (point(side*.313,.923,.145),.009,.008,.017),
                  (point(side*.318,.913,.146),.004,.005,0)]
         anatomical_tube("Glove thumb " + sign,thumb,glove)
-    face_scan(root / "src" / "assets" / "face").location.z=head_drop
     bpy.ops.mesh.primitive_plane_add(size=200)
     bpy.context.object.name="Studio floor"
     bpy.context.object.location.z=-.002

@@ -142,13 +142,14 @@ def uniform_pixels():
     u, v = axes(size)
     random = np.random.default_rng(637)
     dust = noise_fields(size, 4, random)
-    pattern = noise_fields(size, 9, random) * .66 + noise_fields(size, 21, random) * .29
-    pigment = np.tanh((pattern - .06) * 6)
+    pattern = noise_fields(size, 10, random)*.61 + noise_fields(size, 22, random)*.31
+    fragments = noise_fields(size, 53, random)*.15
+    pigment = np.tanh((pattern + fragments - .13)*12) + .34*np.tanh((pattern+fragments+.19)*11)
     warp = np.sin(2 * np.pi * (u * 127 + v * 3 + .31 * pattern))
     weft = np.sin(2 * np.pi * (v * 131 + u * 2 + .27 * pattern))
     grain = random.normal(0, .4, (size, size))
     tone = dust * 5 + warp * weft * 2.2 + grain * 2.6
-    color = np.array([77., 83., 80.]) + pigment[..., None] * [9., 8., 5.] + tone[..., None]
+    color = np.array([76., 81., 77.]) + pigment[..., None]*[10., 8., 5.] + tone[..., None]
     normal = normals((warp + weft) * .31 + warp * weft * .21 + grain * .35, .24)
     return np.clip(color, 0, 255).astype(np.uint8), normal
 

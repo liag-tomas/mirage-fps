@@ -44,8 +44,9 @@ const smooth=THREE.MathUtils.smoothstep;
 
 export async function makeSoldier(options={}) {
   if(options.enemy)return createOperator(options);
-  const [face,outfit]=await Promise.all([loadOperatorHead(),loadViperArt()]);
-  return createOperator({...options,face,outfit});
+  const outfit=await loadViperArt();
+  if(outfit)return createOperator({...options,outfit});
+  return createOperator({...options,face:await loadOperatorHead()});
 }
 
 export function createOperator({weapon='m4a1',enemy=false,combat=enemy,attachments={},face=null,outfit=null}={}){
@@ -59,7 +60,7 @@ export function createOperator({weapon='m4a1',enemy=false,combat=enemy,attachmen
   const webbing=mat('#424936',.98),edge=mat('#99936e',.94),black=mat('#242923',.83),skin=mat(enemy?'#916a51':'#b09076',.94),metal=mat('#52594b',.5,.45);
   if(outfit)outfit.attach('carrier',torso);
   else dressBasicUniform(torso,{enemy,uniform,vest,webbing,edge,black,metal,fabric});
-  if(outfit&&face)outfit.attach('head',headGroup);
+  if(outfit)outfit.attach('head',headGroup);
   else if(enemy&&enemyHeadgear)headGroup.add(enemyHeadgear.clone());
   else {
     const gear=new THREE.Group();
@@ -67,7 +68,7 @@ export function createOperator({weapon='m4a1',enemy=false,combat=enemy,attachmen
     mergeMeshes(gear);headGroup.add(gear);
     if(enemy)enemyHeadgear=gear;
   }
-  if(face)piece(headGroup,face.geometry,face.material).receiveShadow=false;
+  if(face&&!outfit)piece(headGroup,face.geometry,face.material).receiveShadow=false;
   const trousers=(outfit||!combat&&!enemy)?createLobbyTrousers(root,uniform,Boolean(outfit)):null;
   const upperLegGeo=trousers?null:shape([[0,.102,.10],[-.08,.11,.103],[-.23,.096,.087],[-.34,.077,.077],[-.43,.072,.069]],14,.04);
   const lowerLegGeo=trousers?null:shape([[0,.073,.075],[-.07,.077,.075],[-.20,.069,.065],[-.31,.058,.057],[-.39,.055,.052]],14,.045);

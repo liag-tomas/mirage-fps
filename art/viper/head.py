@@ -217,70 +217,59 @@ def face_wrap(cloth, flange, darkthread, lightthread):
     path("Face cover nose bridge center seam",darkthread,center,.0011)
 
 
-def eyes():
-    sclera=finish("Eye whites, warm ivory", "#9e8c79",.43,surface="plain")
-    iris=finish("Iris walnut", "#544438",.38,surface="plain")
-    ring=finish("Iris limbal ring", "#3e372d",.36,surface="plain")
-    pupil=finish("Pupil", "#252321",.26,surface="plain")
-    skin=finish("Eyelid edge, rose umber", "#9f7668",.91,surface="plain")
-    lashes=finish("Fine upper eyelid shadow", "#67483d",.9,surface="plain")
-    for side in [-1,1]:
-        center_x=.034 if side<0 else .033
-        center_y=1.7125 if side<0 else 1.712
-        width=.0148
-
-        def depth(t,h):
-            return .080-.009*t-.019*t*t-26*h*h
-
-        def aperture(u,v):
-            t=side*(u*2-1)
-            arch=max(0,1-t*t)**.65
-            mid=center_y+.0021*t
-            y=mid+(-.0038+v*.0087)*arch
-            return (side*(center_x+width*t),y,depth(t,y-mid))
-
-        patch("Almond shape exposed sclera",sclera,aperture,28,10)
-        for name,material,radius,extra in [
-            ("Iris outer ring",ring,.0052,.00045),
-            ("Iris stroma",iris,.0045,.00072),
-            ("Eye pupil",pupil,.0026,.00092),
-        ]:
-            def disk(u,v,radius=radius,extra=extra):
-                ray=math.tau*u
-                dx=math.sin(ray)*radius*(v*.996+.004)
-                dy=math.cos(ray)*radius*(v*.996+.004)+.00040
-                t=dx*side/width
-                opening=max(0,1-t*t)**.65
-                dy=min(.00486*opening,max(-.00378*opening,dy))
-                y=center_y+dy+.0021*t
-                return (side*center_x+dx,y,depth(t,dy)+extra)
-            patch(name,material,disk,32,5)
-        for is_upper in [False,True]:
-            samples=[aperture(.018+i*.964/24,1 if is_upper else 0) for i in range(25)]
-            path("Upper eyelid" if is_upper else "Lower waterline",
-                 lashes if is_upper else skin,samples,.00089 if is_upper else .00073)
+def hood_lining(cloth):
+    """Dark fitted backing connects the mask, temple gaps and helmet rim."""
+    def point(u,v):
+        a=(u-.5)*math.tau
+        s,c=math.sin(a),math.cos(a)
+        top=smooth(v,.72,1)
+        radius=1-.89*top
+        width=(.080+.015*math.sin(v*math.pi*.83))*radius
+        depth=(.074 if c>0 else .111)*radius
+        return (s*width,1.553+.257*v,-.018+c*depth)
+    patch("Continuous balaclava hood lining",cloth,point,64,22,3,3)
 
 
-def eye_shield(rubber, rim, lens, webbing, screws):
+def eye_shield(rubber, rim, lens, webbing, screws, paint):
     def surface(u,v,offset=0):
-        a=(u-.5)*2.46
+        a=(u-.5)*2.43
         c,s=math.cos(a),math.sin(a)
         t=abs(s)
-        lower=1.681+.024*math.exp(-(a/.27)**2)+.013*t**3
-        upper=1.742-.014*t*t
-        return ((.105+offset)*s,lower+(upper-lower)*v,
-                -.009+(.128+offset)*c+.0019*math.sin(math.pi*v))
-    patch("One-piece pale bronze eye shield",lens,lambda u,v:surface(.014+.972*u,.045+.915*v,.004),56,12,1,1)
-    for name,low,high in [("Upper brow molding",.90,1.035),("Nose relief and lower lens seal",-.025,.073)]:
-        patch(name,rubber,lambda u,v,low=low,high=high:surface(u,low+(high-low)*v,.0042),64,4,1,1)
-    path("Upper lens gasket",rim,[surface(i/48,.976,.0051) for i in range(49)],.00175)
-    path("Lower lens bead",rim,[surface(i/48,.025,.0053) for i in range(49)],.00125)
-    for s in [-1,1]:
-        housing("Eyewear textile strap fastener",webbing,(s*.106,1.712,.033),(.011,.023,.036),.0030,(0,0,s*.36))
-        button("Eyewear strap pivot",screws,(s*.110,1.714,.035),(s*.115,1.714,.035),.0033,10)
-        patch("Eyewear side retention strap",webbing,lambda u,v:
-              (s*(.099+.007*math.sin(math.pi*u)),1.703+.019*v,-.058+.098*u),
-              12,4,1.2,.8)
+        lower=1.675+.022*math.exp(-(a/.25)**2)+.017*t**3
+        upper=1.753-.017*t**3
+        bulge=.0048*math.sin(math.pi*v)*math.cos(a*.8)
+        return (
+            (.108+offset)*s,lower+(upper-lower)*v,
+            -.009+(.132+offset)*c+bulge,
+        )
+
+    patch("Solid smoked wraparound goggle lens",lens,
+          lambda u,v:surface(.018+.964*u,.053+.885*v,.0045),60,17)
+    patch("Recessed goggle backing",rubber,surface,54,12)
+    for name,low,high in [("Padded upper goggle brow",.91,1.04),
+                          ("Wide cheek and nose seal",-.027,.08)]:
+        patch(name,rubber,lambda u,v,low=low,high=high:surface(u,low+(high-low)*v,.007),64,5)
+    for name,edge in [("Molded goggle brow rim",.97),("Lower replaceable lens rim",.040)]:
+        path(name,rim,[surface(i/64,edge,.0081) for i in range(65)],.0026,8)
+
+    for side in [-1,1]:
+        u=.026 if side<0 else .974
+        row=[surface(u,i/12,.0064) for i in range(13)]
+        path("Goggle flared temple frame",rim,row,.0046,8)
+        housing("Goggle strap adjuster shell",webbing,
+                (side*.104,1.719,.036),(.014,.031,.047),.005,(0,0,side*.27))
+        housing("Goggle strap metal slider",rim,
+                (side*.112,1.719,.029),(.009,.023,.021),.003,(0,0,side*.25))
+        for z in [.020,.037]:
+            button("Flush eyewear hinge fastener",screws,
+                   (side*.115,1.719,z),(side*.118,1.719,z),.0036,12)
+        patch("Wide goggle retention textile",webbing,
+              lambda u,v:(side*(.101+.008*math.sin(math.pi*u)),
+                  1.702+.023*v+.008*u,-.069+.112*u),18,5,1.8,1.2)
+        for k in range(3):
+            wear_u=(.22 if side<0 else .78)+side*k*.018
+            profile=[surface(wear_u+side*i*.003,.965+.002*i,.0110) for i in range(6)]
+            path("Fine wear on lens frame only",paint,profile,.00044,5)
 
 
 def communications(cushion, module, plate, hardware, cloth, microphone):
@@ -324,15 +313,18 @@ def build_head():
     hem=finish("Balaclava binding tape", "#363b37",.94,surface="nylon")
     thread=finish("Balaclava cotton thread", "#676a5e",.96,surface="plain")
     gasket=finish("Eye shield rubber seal", "#252924",.90,surface="rubber")
-    rim=finish("Eye shield smoke molding", "#55524a",.49,.18,"polymer")
-    lens=finish("Smoked bronze protective lens", "#796550",.19,.08,"plain",.46)
+    rim=finish("Goggle graphite and grey-green molding", "#3a4540",.54,.16,"polymer")
+    lens=finish("Smoked graphite protective lens", "#29343a",.20,.36,"plain")
+    lens_shader=lens.node_tree.nodes.get("Principled BSDF")
+    lens_shader.inputs["Coat Weight"].default_value=.33
+    lens_shader.inputs["Coat Roughness"].default_value=.14
     pad=finish("Comms padded ear seal", "#2a2e2b",.94,surface="rubber")
     module=finish("Comms olive resin", "#53594e",.77,surface="polymer")
     plate=finish("Comms inset charcoal polymer", "#3b413b",.69,surface="polymer")
     mic=finish("Comms black foam", "#2e342d",.98,surface="cloth")
     helmet(shell,cover,edging,worn,latch,screws,backing,stitch_thread)
+    hood_lining(backing)
     face_wrap(front,hem,edging,thread)
-    eyes()
-    eye_shield(gasket,rim,lens,backing,screws)
+    eye_shield(gasket,rim,lens,backing,screws,worn)
     communications(pad,module,plate,screws,backing,mic)
 

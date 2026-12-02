@@ -254,7 +254,7 @@ function frame(now){
   inspectMount.rotation.y=damp(inspectMount.rotation.y,inspectAngle+Math.sin(globalTime*.3)*.05,10,dt);renderer.render(inspectScene,inspectCamera);
  }else{
   const wide=innerWidth/innerHeight>1.28 && innerWidth>=950;
-  lobbyCamera.fov=wide?36:34;
+  lobbyCamera.fov=wide?38:35;
   lobbyCamera.position.set(lobbySite.x-(wide?1.35:1.76)+Math.sin(globalTime*.15)*.045,lobbyY+1.46,lobbySite.z+(wide?3.14:4.04));
   lobbyCamera.lookAt(lobbySite.x,lobbyY+.99,lobbySite.z);lobbyCamera.updateProjectionMatrix();
   if(lobbySoldier)lobbySoldier.animate(Math.min(elapsed,1),now/1000);
