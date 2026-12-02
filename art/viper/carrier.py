@@ -6,6 +6,7 @@ import bpy
 from mathutils import Vector
 
 from materials import finish
+from garment_fit import jacket_pattern, torso_point
 
 
 TAU = 2 * pi
@@ -135,35 +136,14 @@ def sample_profiles(rings, steps):
 
 
 def fabric_torso(m):
-    # Cross sections are a clothed rib cage, scapula, waist and arm-hole.
-    rings = [(.880,.151,.103,.098),(.922,.172,.111,.107),(.983,.163,.109,.119),
-             (1.048,.171,.118,.118),(1.130,.181,.118,.121),(1.208,.195,.123,.129),
-             (1.303,.214,.133,.133),(1.385,.227,.125,.117),(1.424,.234,.113,.107),
-             (1.455,.216,.103,.093),(1.484,.171,.096,.087),(1.505,.110,.082,.077),
-             (1.536,.072,.063,.063)]
-    def section(row, a):
-        y, w, f, b = row
-        s, c = sin(a), cos(a)
-        front = max(0,c)
-        rear = max(0,-c)
-        lat = abs(s)
-        # Midriff gathers are strongest beside the belt and under the armholes.
-        tension = exp(-((y-1.016)/.141)**2) + .78*exp(-((y-1.272)/.102)**2)*lat**4
-        folds = (.0058 * sin(81*(y-.99)+3.8*s+1.2*cos(3*a))
-                 + .0029 * sin(145*y - 4.4*s + sin(6*a))) * tension
-        abdomen = .009*front**4*exp(-((y-1.083)/.148)**2)
-        sternum = -.0055*front**14*exp(-((y-1.318)/.105)**2)
-        shoulder = .006*lat**3*sin(lat*2.5)*exp(-((y-1.444)/.06)**2)
-        scapula = .009*rear**3*lat**1.4*exp(-((y-1.357)/.129)**2)
-        return (s*(w+folds),y,
-                c*(f if c>=0 else b) + abdomen + sternum + shoulder - scapula + c*folds)
-    ring_stack("Anatomical combat jacket",sample_profiles(rings,4),m["shirt"],section,56)
-    for side in (-1,1):
-        front = [(side*.065,1.499,.059),(side*.131,1.475,.079),(side*.185,1.44,.079),
-                 (side*.208,1.398,.067),(side*.201,1.341,.077),(side*.173,1.282,.082)]
-        back = [(side*.065,1.499,-.057),(side*.128,1.476,-.072),(side*.177,1.441,-.078),
-                (side*.207,1.397,-.070),(side*.197,1.34,-.085)]
-        tube_network("Flat-felled shirt joins", [spline(front),spline(back)],.0017,m["shirtDark"])
+    vertices, faces, uv, openings = jacket_pattern()
+    jacket=mesh("Combat jacket with open sewn armholes",vertices,faces,m["shirt"],uv)
+    for seam in openings.values():
+        tube_network("Flat-felled armhole binding",[seam+[seam[0]]],.00145,m["shirtDark"],7)
+        # Sit the stitching on the binding, without raised loose lines on the chest.
+        stitch=[(x*1.004,y,z*1.004) for x,y,z in seam]
+        stitched("Armhole double-needle seam",stitch,m["shirtDark"],.0055,.00057,True)
+    return jacket
 
 
 def panel(name, outline, material, bulge=.011, back=False):
@@ -192,7 +172,7 @@ def panel(name, outline, material, bulge=.011, back=False):
     return mesh(name,vertices,faces,material,uv)
 
 
-def ribbon(name, path, width, material, stitches=None, across=(1,0,0)):
+def ribbon(name, path, width, material, stitches=None, across=(1,0,0), drape=None):
     points = spline(path,5)
     preferred = Vector(across)
     vertices, faces, uv = [], [], []
@@ -204,6 +184,8 @@ def ribbon(name, path, width, material, stitches=None, across=(1,0,0)):
         for j in range(5):
             q = (j-2)/2
             v = p + q*width*.5*sideways + normal*(.0025 if abs(q)<.8 else 0)
+            if drape:
+                v=drape(v)
             vertices.append(v)
             if abs(q)==1:
                 edges[j//4].append(v + normal*.0015 - q*sideways*.002)
@@ -371,7 +353,7 @@ def carrier_admin(m):
     comms_control(m,face_layout(-.141,1.320,.167,-.10),-.10)
 
 
-def front_carrier(m):
+def front_carrier(m, jacket):
     outline=[(-.161,1.087,.135),(-.158,1.20,.143),(-.176,1.319,.128),(-.147,1.383,.120),
              (-.105,1.429,.118),(-.071,1.408,.126),(0,1.382,.139),(.073,1.411,.132),
              (.116,1.418,.114),(.151,1.371,.120),(.169,1.307,.131),(.157,1.195,.143),(.159,1.087,.137),(0,1.070,.153)]
@@ -380,12 +362,27 @@ def front_carrier(m):
     tube_network("Front load bearing piping",[edge+[edge[0]]],.0033,m["binding"])
     sewn=[(x*.965,1.25+(y-1.25)*.970,z+.0035) for x,y,z in outline]
     stitched("Front perimeter stitching",sewn,m["thread"],.008,.00073,True)
+    bpy.context.view_layer.update()
+    def drape_shoulder(vertex, height=.005):
+        x,y,z=vertex
+        weight=max(0,min(1,(.09-abs(z))/.040))
+        if weight==0:
+            return vertex
+        hit,cloth,_,_=jacket.ray_cast(Vector((x,-z,1.8)),Vector((0,0,-1)))
+        if hit:
+            # Ease onto the shoulder at the crown, leaving the branches
+            # under tension between the plate bag and the back panel.
+            weight=weight*weight*(3-2*weight)
+            vertex.y=y+(cloth.z+height-y)*weight
+        return vertex
+
     for side in (-1,1):
         strap=[(side*.093,1.339,.156),(side*.101,1.396,.145),(side*.130,1.452,.101),
                (side*.133,1.487,.033),(side*.133,1.491,-.057),(side*.123,1.449,-.116),
                (side*.114,1.378,-.148)]
-        ribbon("Padded over-shoulder harness",strap,.050,m["binding"],m["thread"])
-        ribbon("Shoulder compression webbing",[(x,y+.003,z+.005) for x,y,z in strap[:4]],.022,m["webbing"])
+        ribbon("Padded over-shoulder harness",strap,.050,m["binding"],m["thread"],drape=drape_shoulder)
+        ribbon("Shoulder compression webbing",[(x,y+.003,z+.005) for x,y,z in strap[:4]],.022,m["webbing"],
+               drape=lambda point:drape_shoulder(point,.0086))
         hardware("Shoulder quick release",m["polymer"],(side*.112,1.414,.147),(.034,.032,.014),.006)
         hardware("Anodized shoulder release latch",m["hardware"],(side*.112,1.414,.155),(.019,.015,.004),.002)
     for row in range(3):
@@ -556,21 +553,32 @@ def belt_and_pack(m):
 
 
 def collar(m):
-    rings=[(1.454,.129,.101),(1.476,.135,.102),(1.488,.125,.099),(1.507,.112,.088),
-           (1.525,.093,.076),(1.545,.080,.070),(1.553,.076,.065)]
+    rings=[(i/144,) for i in range(25)]
+
     def section(row,a):
-        y,w,d=row
+        v=row[0]*6
         s,c=sin(a),cos(a)
-        # Gravity draws the front cowl down and three folds climb to the sides.
-        fold=.0048*sin(142*y-3.5*abs(s)+.4*sin(a*3))+.0016*sin(244*y+2.4*a)
-        front=max(0,c)
-        fullness=.020*front*exp(-((y-1.476)/.066)**2)
-        return ((w+fold)*s,y-.013*front**2+.006*s,.004+(d+fold)*c+fullness)
-    ring_stack("Draped neck gaiter collar",sample_profiles(rings,5),m["scarf"],section,44,False)
-    rim=[section(rings[-1],TAU*i/40) for i in range(41)]
-    tube_network("Gaiter collar opening hem",[rim],.0022,m["binding"])
-    seam=[section(row,.85) for row in sample_profiles(rings,3)]
-    tube_network("Doubled neck gaiter seam",[seam],.0013,m["binding"])
+        f,r=max(0,c),max(0,-c)
+        hem=1.481-.029*f**1.45+.014*s*s+.008*r
+        top=1.552+.003*r-.004*f+.0017*s
+        y=hem+(top-hem)*v
+        x,_,z=torso_point(min(y,1.536),a)
+        # Draped volume is outside the jacket at every angle, so the lower
+        # hem remains sewn to fabric and does not cut into the shoulders.
+        crease=v+.078*abs(s)+.038*sin(a*2)
+        thickness=(.0048+.008*exp(-((crease-.23)/.13)**2)
+                   +.0052*exp(-((crease-.62)/.11)**2)
+                   -.0017*exp(-((crease-.42)/.07)**2)
+                   +.0039*f**2*sin(pi*v))
+        return (x+thickness*s,y,z+thickness*c)
+
+    ring_stack("Draped gaiter fitted to the jacket",rings,m["scarf"],section,64,False)
+    for name,row,radius in (("Gaiter turned lower hem",rings[0],.0011),
+                            ("Gaiter finished opening",rings[-1],.0016)):
+        rim=[section(row,TAU*i/64) for i in range(65)]
+        tube_network(name,[rim],radius,m["binding"],6)
+    seam=[section(row,-.83) for row in rings[3:-1]]
+    tube_network("Gaiter flat-felled side seam",[seam],.00093,m["binding"])
 
 
 def build_carrier():
@@ -602,7 +610,7 @@ def build_carrier():
         "barTack": finish("Viper.Carrier.Double Tack", "#89816a", .90, surface="plain"),
         "clothRoll": finish("Viper.Carrier.Wrapped Slate Cloth", "#656b59", .95, surface="cloth"),
     }
-    fabric_torso(m)
-    front_carrier(m)
+    jacket=fabric_torso(m)
+    front_carrier(m,jacket)
     belt_and_pack(m)
     collar(m)

@@ -104,7 +104,7 @@ export function createOperator({weapon='m4a1',enemy=false,combat=enemy,attachmen
     legs.push({side,thigh,shin,boot,cargo,knee,kneeInset,holster});
   }
   const gloveFabric=mat(outfit?'#424843':enemy?'#49493b':'#716952',.93);
-  const arms=createArmRig(root,{uniform,webbing:gloveFabric,vest},false,!enemy);
+  const arms=createArmRig(root,{uniform,webbing:gloveFabric,vest,armholes:outfit?.armholes},false,!enemy);
   const headMatrix=new THREE.Matrix4();
   const support=new THREE.Vector3(),hip=new THREE.Vector3(),ankle=new THREE.Vector3(),kneePoint=new THREE.Vector3(),kneeOffset=new THREE.Vector3();
   let gun=makeWeapon(weapon,attachments);root.add(gun);
@@ -180,9 +180,9 @@ export function createOperator({weapon='m4a1',enemy=false,combat=enemy,attachmen
         ankle.set(l.side*(.162-.035*movement),.075+raise,stride+(l.side<0?-.05:.105));
         kneePoint.copy(hip).lerp(ankle,.53);kneePoint.z+=.054+duck*.26+Math.abs(stride)*.17;
         l.boot.position.copy(ankle);l.boot.position.y-=.06;l.boot.rotation.set(-stride*.48,l.side*.15,0);
-        let thighRotation;
+        let thighRotation, kneeRotation;
         if (trousers) {
-          thighRotation = trousers.poseLeg(l.side, hip, kneePoint, l.boot);
+          ({thighRotation,kneeRotation}=trousers.poseLeg(l.side,hip,kneePoint,l.boot));
         } else {
           l.thigh.set(hip,kneePoint);l.thigh.mesh.scale.y=hip.distanceTo(kneePoint)/.42;
           l.shin.set(kneePoint,ankle);l.shin.mesh.scale.y=kneePoint.distanceTo(ankle)/.39;
@@ -191,8 +191,8 @@ export function createOperator({weapon='m4a1',enemy=false,combat=enemy,attachmen
         l.cargo.position.copy(hip).lerp(kneePoint,.43);l.cargo.position.x+=l.side*.092;l.cargo.quaternion.copy(thighRotation);
         if(l.holster){l.holster.position.copy(hip).lerp(kneePoint,.35);l.holster.quaternion.copy(thighRotation);}
         if(outfit){
-          l.knee.quaternion.copy(thighRotation);
-          l.knee.position.copy(kneePoint).add(kneeOffset.set(0,.016,.061).applyQuaternion(thighRotation));
+          l.knee.quaternion.copy(kneeRotation);
+          l.knee.position.copy(kneePoint).add(kneeOffset.set(0,.008,.062-.007*duck).applyQuaternion(kneeRotation));
         }else{
           l.knee.position.copy(kneePoint);l.knee.position.z+=.069;l.knee.position.y+=.015;
           l.kneeInset.position.copy(l.knee.position);l.kneeInset.position.z+=.018;

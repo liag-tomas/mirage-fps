@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { createOperator, createFirstPersonArms } from '../src/human.js';
 import { makeWeapon } from '../src/weapons.js';
 import { createMagazineAnimation, poseViewWeapon } from '../src/combat-view.js';
+import garmentFit from '../src/assets/viper/garment-fit.json' with { type:'json' };
 
 const canvasContext=new Proxy({}, {get:(obj,key)=>obj[key]||(()=>{})});
 globalThis.document={createElement:()=>({getContext:()=>canvasContext})};
@@ -95,6 +96,50 @@ test('lobby cuffs stay inside the glove shells through the radio gesture', () =>
     root.getObjectByName('Right forearm').getWorldPosition(elbow);
     wristAxis.set(0, 1, 0).transformDirection(palm.matrixWorld);
     assert.ok(elbow.sub(wrist).normalize().dot(wristAxis) > .42, 'dominant wrist follows the forearm');
+  }
+});
+
+test('the VIPER shirt stays sewn at the shoulders and the trousers tuck into both boots during movement', () => {
+  const {armholes,ankleCuffs}=garmentFit;
+  const outfit={
+    uniform:new THREE.MeshStandardMaterial({normalMap:new THREE.DataTexture()}),
+    armholes,
+    attach(slot,parent){
+      const anchor=new THREE.Group();
+      anchor.name=slot;
+      parent.add(anchor);
+      return anchor;
+    },
+  };
+  const lobby=createOperator({outfit}),field=createOperator({outfit,combat:true});
+  const p=new THREE.Vector3(),edge=new THREE.Vector3();
+  function checkFit(actor){
+    actor.root.updateMatrixWorld(true);
+    for(const [name,seam] of [['Right',armholes.negative],['Left',armholes.positive]]){
+      const sleeve=actor.root.getObjectByName(name+' uniform sleeve');
+      const positions=sleeve.geometry.getAttribute('position');
+      for(let i=0;i<=seam.length;i++){
+        edge.fromArray(seam[i%seam.length]).applyMatrix4(actor.body.matrix);
+        assert.ok(edge.distanceTo(p.fromBufferAttribute(positions,i))<1e-6,'sewn shoulder stays pinned to jacket');
+      }
+    }
+    const trouser=actor.root.getObjectByName('VIPER contoured combat trousers');
+    const rest=trouser.geometry.getAttribute('clothPosition'),positions=trouser.geometry.getAttribute('position');
+    const cuffEnd=ankleCuffs.at(-1)[0],seen=new Set();
+    for(let i=0;i<rest.count;i++){
+      if(Math.abs(rest.getY(i)-(.015+cuffEnd))>.0013)continue;
+      const side=rest.getX(i)<0?'l':'r';
+      const boot=actor.root.getObjectByName('boot_'+side);
+      boot.worldToLocal(trouser.localToWorld(p.fromBufferAttribute(positions,i)));
+      assert.ok(Math.abs(p.x)<.042&&Math.abs(p.z)<.044&&Math.abs(p.y-cuffEnd)<.0013,'cuff hides under boot lining');
+      seen.add(side);
+    }
+    assert.equal(seen.size,2);
+  }
+  for(let i=1;i<=600;i++){
+    lobby.animate(1/60,i/60);
+    field.animate(1/60,i/60,i<=300,i>300,{aim:.8,pitch:-.3});
+    if(i%25===0){checkFit(lobby);checkFit(field);}
   }
 });
 

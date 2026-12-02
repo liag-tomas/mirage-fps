@@ -9,6 +9,7 @@ from mathutils import Vector
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from carrier import build_carrier
+from garment_fit import write_fit
 from head import build_head
 from head_modules import add_head_modules
 from legs import build_legs
@@ -87,7 +88,7 @@ def save_studio(slots, target, uniform_folder):
     pose_collection("Uniform, plate carrier and pack", slots["carrier"], (0, 0, 0))
     for side, sign in [("l", -1), ("r", 1)]:
         pose_collection("Boot " + side, slots["boot_" + side], (sign * .15, .015, 0), sign * -.11)
-        pose_collection("Knee guard " + side, slots["knee_" + side], (sign * .128, .474, .078))
+        pose_collection("Knee guard " + side, slots["knee_" + side], (sign * .128, .484, .091))
         pose_collection("Cargo gear " + side, slots["cargo_" + side], (sign * .21, .691, .015))
     build_studio(uniform_folder)
     bpy.ops.file.pack_all()
@@ -106,6 +107,7 @@ def main():
            "carrier":new_meshes(build_carrier),**build_legs()}
     bpy.context.view_layer.update()
     write_uniform(args.dest)
+    write_fit(args.dest)
     export_outfit(slots,args.dest / "outfit.glb")
     if args.blend:
         args.blend.parent.mkdir(parents=True,exist_ok=True)

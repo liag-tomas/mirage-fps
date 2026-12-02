@@ -1,5 +1,6 @@
 import { THREE, mat } from './rendering.js';
 import { piece } from './arms.js';
+import garmentFit from './assets/viper/garment-fit.json' with { type:'json' };
 
 const sides = [-1, 1];
 const down = new THREE.Vector3(0, -1, 0);
@@ -84,6 +85,7 @@ function trouserMaterial(uniform) {
 export function createLobbyTrousers(parent, material, tailored=false) {
   const positions = [], uvs = [], indices = [], waist = [], shade=[];
   const half = trouserSegments / 2;
+  const cuffProfile=tailored?garmentFit.ankleCuffs:cuffs;
   function addVertex(x, y, z, tone=1) {
     const index = positions.length / 3;
     positions.push(x, y, z);
@@ -127,8 +129,8 @@ export function createLobbyTrousers(parent, material, tailored=false) {
       stitch(indices, hips[row - 1][sideIndex], hips[row][sideIndex], { reverse });
     }
     let previous = hips.at(-1)[sideIndex].concat(crotch);
-    function makeBands(profiles, from, to) {
-      return profiles.map(([height, width, depth, fold], row) => {
+    function makeBands(profiles, from, to, atBoot=false) {
+      return profiles.map(([height,width,depth,fold,foreAft=0], row) => {
         const restY = THREE.MathUtils.lerp(from, to, height);
         const restX = side * (.112 + (.88 - restY) * .062);
         const phase = row * 1.8 + restY * 19 + side * .8;
@@ -139,8 +141,11 @@ export function createLobbyTrousers(parent, material, tailored=false) {
             ? Math.sin(2*angle+phase) + .48*Math.sin(5*angle-phase*.8) + .24*Math.sin(9*angle+phase*.6)
             : Math.sin(3 * angle + phase) + .40 * Math.sin(7 * angle - phase);
           const radius=1+fold*wave*(tailored?1.24:1);
-          const offset = new THREE.Vector3(side * Math.sin(angle) * width * radius,
-            width * fold * wave, Math.cos(angle) * depth * radius);
+          const front=Math.cos(angle), lateral=Math.sin(angle);
+          const gather=atBoot?(Math.max(0,front)*.005+Math.max(0,-front)*.003-lateral*lateral*.003)
+            *smooth(height,.151,.205):0;
+          const offset=new THREE.Vector3(side*lateral*width*radius,
+            width*fold*wave+gather,front*depth*radius+foreAft);
           const seam=(angle-1.57)/.105;
           const outside=tailored?Math.exp(-seam*seam):0;
           const index=addVertex(restX+offset.x,restY+offset.y,offset.z,1+fold*Math.min(0,wave)*1.4-.078*outside);
@@ -155,10 +160,11 @@ export function createLobbyTrousers(parent, material, tailored=false) {
     return {
       thighBands: makeBands(tailored?tailoredThighs:thighs, .88, .453),
       kneeBands: makeBands(knees, .88, .453),
-      calfBands: makeBands(tailored?tailoredCalves:calves, .453, .015 + cuffs[0][0]),
-      cuffBands: makeBands(cuffs, .015, 1.015),
+      calfBands: makeBands(tailored?tailoredCalves:calves,.453,.015+cuffProfile[0][0]),
+      cuffBands: makeBands(cuffProfile,.015,1.015,tailored),
       thighRotation: new THREE.Quaternion(),
       calfRotation: new THREE.Quaternion(),
+      kneeRotation: new THREE.Quaternion(),
     };
   });
 
@@ -182,7 +188,7 @@ export function createLobbyTrousers(parent, material, tailored=false) {
 
   const center = new THREE.Vector3(), point = new THREE.Vector3(), axis = new THREE.Vector3();
   const torsoPoint = new THREE.Vector3(), hipOffset = new THREE.Vector3(), collar = new THREE.Vector3();
-  const kneeRotation = new THREE.Quaternion(), calfBandRotation = new THREE.Quaternion();
+  const calfBandRotation = new THREE.Quaternion();
   function placeBand(band, rotation) {
     for (const { index, offset } of band.vertices) {
       point.copy(offset).applyQuaternion(rotation).add(center);
@@ -200,13 +206,13 @@ export function createLobbyTrousers(parent, material, tailored=false) {
     poseLeg(side, hip, knee, boot) {
       const leg = legs[side < 0 ? 0 : 1];
       leg.thighRotation.setFromUnitVectors(down, axis.subVectors(knee, hip).normalize());
-      collar.set(0, cuffs[0][0], 0).applyQuaternion(boot.quaternion).add(boot.position);
+      collar.set(0,cuffProfile[0][0],0).applyQuaternion(boot.quaternion).add(boot.position);
       axis.subVectors(collar, knee).normalize();
       leg.calfRotation.setFromUnitVectors(down, axis);
       const calfBend = smooth(1 + axis.y, .20, .88) * .045;
-      kneeRotation.copy(leg.thighRotation).slerp(leg.calfRotation, .5);
+      leg.kneeRotation.copy(leg.thighRotation).slerp(leg.calfRotation,.5);
       bendBands(leg.thighBands, hip, knee, leg.thighRotation);
-      bendBands(leg.kneeBands, hip, knee, kneeRotation);
+      bendBands(leg.kneeBands,hip,knee,leg.kneeRotation);
       for (const band of leg.calfBands) {
         center.lerpVectors(knee, collar, band.height);
         center.y += Math.sin(Math.PI * band.height) * calfBend;
@@ -217,7 +223,7 @@ export function createLobbyTrousers(parent, material, tailored=false) {
         center.set(0, band.height, 0).applyQuaternion(boot.quaternion).add(boot.position);
         placeBand(band, boot.quaternion);
       }
-      return leg.thighRotation;
+      return leg;
     },
     poseWaist(torsoMatrix, x, y, z) {
       hipOffset.set(x, y, z);

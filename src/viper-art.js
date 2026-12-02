@@ -1,5 +1,6 @@
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { THREE, mat } from './rendering.js';
+import garmentFit from './assets/viper/garment-fit.json' with { type:'json' };
 
 const assetPath=new URL('./assets/viper/outfit.glb',import.meta.url).href;
 const uniformPath=new URL('./assets/viper/uniform.png',import.meta.url).href;
@@ -32,6 +33,7 @@ export function loadViperArt(){
         uniform.normalScale.set(.68,.68);
         active={
           uniform,
+          armholes:garmentFit.armholes,
           attach(slot,parent){
             const attachment=new THREE.Group();
             attachment.add(parts.get(slot).clone());

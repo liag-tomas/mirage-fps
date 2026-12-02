@@ -178,34 +178,128 @@ def helmet(shell, cover, edging, worn, latch, screws, backing, stitch_thread):
         housing("Side hook and loop fabric tab",backing,(sign*.106,1.794,-.041),(.007,.029,.047),.003,(0,0,sign*.39))
 
 
+# Height, half-width, forward depth, rearward depth and fore-aft center.
+# The lower rings are buried in the collar. Above it, the nape turns up into
+# the base of the skull and the fuller occiput under the rear helmet rim.
+HOOD_SECTIONS = [
+    (1.516, .053, .058, .049, -.013),
+    (1.542, .055, .060, .047, -.012),
+    (1.572, .052, .062, .044, -.012),
+    (1.601, .052, .064, .045, -.012),
+    (1.624, .056, .068, .051, -.014),
+    (1.644, .064, .073, .063, -.016),
+    (1.663, .077, .079, .080, -.018),
+    (1.683, .087, .084, .097, -.020),
+    (1.704, .094, .089, .111, -.021),
+    (1.725, .098, .091, .120, -.022),
+    (1.752, .097, .089, .121, -.023),
+    (1.779, .093, .080, .116, -.023),
+    (1.806, .081, .066, .099, -.022),
+    (1.827, .060, .054, .069, -.022),
+    (1.844, .017, .021, .025, -.021),
+]
+
+
+def hood_section(y):
+    """Cubic interpolation in height keeps the skull-to-nape silhouette smooth."""
+    n = len(HOOD_SECTIONS)
+    upper = next((i for i in range(1,n) if y <= HOOD_SECTIONS[i][0]), n-1)
+    lower = upper-1
+    a,b = HOOD_SECTIONS[lower],HOOD_SECTIONS[upper]
+    before,after = HOOD_SECTIONS[max(0,lower-1)], HOOD_SECTIONS[min(n-1,upper+1)]
+    span = b[0]-a[0]
+    t = max(0,min(1,(y-a[0])/span))
+    t2,t3 = t*t,t*t*t
+    return [
+        (2*t3-3*t2+1)*a[k] + (t3-2*t2+t)*span*(b[k]-before[k])/(b[0]-before[0])
+        + (-2*t3+3*t2)*b[k] + (t3-t2)*span*(after[k]-a[k])/(after[0]-a[0])
+        for k in range(1,5)
+    ]
+
+
+def hood_point(angle, y, ease=0):
+    width,front,back,center = hood_section(y)
+    s,c = math.sin(angle),math.cos(angle)
+    side = abs(s)
+    rear = max(0,-c)
+    # Small fullness over the bones behind the ears and a tighter nape beneath.
+    arc = math.acos(c)
+    mastoid = .0032*math.exp(-((y-1.678)/.022)**2-((arc-2.13)/.31)**2)
+    base = 1.629+.011*side**2+.004*s
+    neck = math.exp(-((y-base)/.041)**2)*(.15+.85*rear**.56)
+    compression = (
+        .0039*math.exp(-((y-base)/.0056)**2)
+        - .0026*math.exp(-((y-base-.006)/.0046)**2)
+        + .0028*math.exp(-((y-base-.015+.004*side)/.0067)**2)
+        - .0018*math.exp(-((y-base-.022+.004*side)/.0055)**2)
+    )*neck
+    gather = compression+mastoid+ease
+    return (s*(width+gather),y,center+c*((front if c>=0 else back)+gather))
+
+
+def build_hood(cloth, binding, thread):
+    columns, rows = 80, 60
+    y0,y1 = HOOD_SECTIONS[0][0],HOOD_SECTIONS[-1][0]
+    points = [hood_point(math.tau*i/columns-math.pi,y0+(y1-y0)*j/rows)
+              for j in range(rows+1) for i in range(columns)]
+    faces = []
+    for row in range(rows):
+        for i in range(columns):
+            a=row*columns+i
+            b=row*columns+(i+1)%columns
+            faces.append((a,b,b+columns,a+columns))
+    shell = mesh("Contoured occiput and nape balaclava",points,faces,cloth)
+    uv = shell.data.uv_layers.new(name="UVMap")
+    for poly in shell.data.polygons:
+        row,i=divmod(poly.index,columns)
+        for loop,(x,y) in zip(poly.loop_indices,((i,row),(i+1,row),(i+1,row+1),(i,row+1))):
+            uv.data[loop].uv=(3.6*x/columns,3.0*y/rows)
+
+    # The back yoke and flatlock seam follow the skull instead of a straight cuff.
+    def yoke(t, offset=0):
+        angle = -math.pi+1.48*t
+        # Wrap from one mastoid panel to the other along the nape.
+        y = 1.674+.014*t*t+.002*t
+        return hood_point(angle,y,offset)
+    path("Curved occipital panel join",binding,[yoke(-1+2*i/38,.0005) for i in range(39)],.00093)
+    stitch("Occipital panel topstitch",thread,[yoke(-.974+1.948*i/56,.0011) for i in range(57)],.00034)
+
+    def spine(t, offset=0):
+        return hood_point(-math.pi+.035*math.sin(math.pi*t),1.678+.061*t,offset)
+    path("Flatlock seam behind the helmet",binding,[spine(i/23,.0005) for i in range(24)],.00073)
+    stitch("Thread behind the helmet",thread,[spine(i/29,.0011) for i in range(30)],.00030)
+
+
 def face_wrap(cloth, flange, darkthread, lightthread):
     def wrap(u,v,ease=0):
         theta=(u-.5)*math.tau
         s,c=math.sin(theta),math.cos(theta)
         front=max(0,c)
         side=abs(s)
-        rear=smooth(max(0,-c),.11,.79)
-        # More cloth at jaw and the throat, close-fitting on the cheekbones.
-        y=1.548+.142*v+(.017*math.exp(-(theta/.28)**2)-.013*side+.051*rear)*v**2
+        # Preserve the contour under the goggles; blend the side panels into
+        # the anatomical hood where the fabric is held beneath the ear cups.
+        y=1.548+.142*v+(.017*math.exp(-(theta/.28)**2)-.013*side)*v**2
         y+=.004*math.sin(theta*2.1)*(1-v)
         width=.077+.017*smooth(v,.42,.98)+.007*math.sin(math.pi*v)-.007*smooth(v,.30,.74)
-        # Leave a few millimetres of ease over the underlying scan's lips and chin.
         fr=.072+.040*smooth(y,1.576,1.608)+.002*smooth(y,1.668,1.697)
-        back=.095+.023*smooth(v,.65,1)
-        z=(front**.74*fr if c>0 else c*back)-.011
-        # Smooth folds track the cheekward tension, with thin valleys in the fold.
         phase=v+.135*side+.04*math.sin(theta*2)
         def gauss(center,width):
             return math.exp(-((phase-center)/width)**2)
-        wrinkle=(.0050*gauss(.30,.050)-.0031*gauss(.37,.026)+.0028*gauss(.48,.033)-
-                 .0019*gauss(.53,.029)+.0022*gauss(.664,.031)-.0018*gauss(.70,.023))
+        wrinkle=(.0050*gauss(.30,.050)-.0031*gauss(.37,.026)+.0028*gauss(.48,.033)
+                 -.0019*gauss(.53,.029)+.0022*gauss(.664,.031)-.0018*gauss(.70,.023))
         wrinkle *= (.49 + .51*math.cos(theta*.65)**2)*math.sin(math.pi*v)**.8
         seam=.0057*front**13*smooth(v,.555,.91)+.0012*math.exp(-(theta/.03)**2)
-        z+=c*(ease+wrinkle)+seam
-        return ((width+ease+wrinkle)*s, y, z)
-    patch("Close-fitted knit face wrap",cloth,wrap,80,45,3.8,2.8)
-    for name,start,end in [("Double turned upper hem",.957,1),("Covered jaw binding",.038,.065)]:
-        patch(name,flange,lambda u,v,start=start,end=end:wrap(u,start+(end-start)*v,.0017),72,5,5,.4)
+        face_x=(width+ease+wrinkle)*s
+        face_z=(front**.74*fr if c>0 else c*.09)-.011+c*(ease+wrinkle)+seam
+        hood_x,_,hood_z=hood_point(theta,y,.0016+ease)
+        layer=smooth(abs(theta),1.01,1.64)
+        return (face_x*(1-layer)+hood_x*layer,y,face_z*(1-layer)+hood_z*layer)
+
+    start,end=.23,.77
+    patch("Close-fitted knit face wrap",cloth,lambda u,v:wrap(start+(end-start)*u,v),58,43,1.96,2.8)
+    for name,bottom,top in [("Double turned upper hem",.957,1),("Covered jaw binding",.038,.065)]:
+        patch(name,flange,lambda u,v,bottom=bottom,top=top:wrap(start+(end-start)*u,bottom+(top-bottom)*v,.0017),
+              54,5,2.7,.4)
     for side in [-1,1]:
         def seam(v):
             return .5+side*(.049+.102*v)
@@ -213,21 +307,10 @@ def face_wrap(cloth, flange, darkthread, lightthread):
         path("Shaped balaclava cheek panel seam",darkthread,seam_samples,.0009)
         thread_samples = [wrap(seam(.16+.76*j/51)+side*.005,.16+.76*j/51,.0019) for j in range(52)]
         stitch("Balaclava cheek seam topstitch",lightthread,thread_samples,.00046)
+        edge = .5+side*.27
+        path("Balaclava side binding",flange,[wrap(edge,i/27,.00075) for i in range(28)],.00083)
     center = [wrap(.50,.30+.62*j/23,.0012) for j in range(24)]
     path("Face cover nose bridge center seam",darkthread,center,.0011)
-
-
-def hood_lining(cloth):
-    """Dark fitted backing connects the mask, temple gaps and helmet rim."""
-    def point(u,v):
-        a=(u-.5)*math.tau
-        s,c=math.sin(a),math.cos(a)
-        top=smooth(v,.72,1)
-        radius=1-.89*top
-        width=(.080+.015*math.sin(v*math.pi*.83))*radius
-        depth=(.074 if c>0 else .111)*radius
-        return (s*width,1.553+.257*v,-.018+c*depth)
-    patch("Continuous balaclava hood lining",cloth,point,64,22,3,3)
 
 
 def eye_shield(rubber, rim, lens, webbing, screws, paint):
@@ -293,11 +376,20 @@ def communications(cushion, module, plate, hardware, cloth, microphone):
                                                           (.112,1.644,.075),(.072,1.640,.101),
                                                           (.044,1.641,.108)],.0025,9)
     housing("Fine mesh microphone windscreen",microphone,(.039,1.642,.110),(.024,.012,.014),.004)
-    jacket=[(.128,1.686,-.051),(.117,1.696,-.076),(.081,1.715,-.112),(.044,1.728,-.125),
-            (.007,1.719,-.134),(-.032,1.695,-.122),(-.087,1.685,-.095),(-.118,1.684,-.057)]
-    path("Headset rear routed cable",cushion,jacket,.0027,8)
-    for x,z,y in [(.083,-.110,1.714),(.016,-.131,1.722),(-.045,-.121,1.696)]:
-        housing("Headset cable retainer",cloth,(x,y,z),(.012,.008,.009),.0015)
+    def lead_height(angle):
+        return 1.691+.027*max(0,-math.cos(angle))**.72
+
+    start,end=1.91,math.tau-1.91
+    angles=[start+(end-start)*i/30 for i in range(31)]
+    arched=[hood_point(angle,lead_height(angle),.0042) for angle in angles]
+    jacket=[(.129,1.686,-.049),(.115,1.692,-.052),(.102,1.700,-.058),*arched,
+            (-.102,1.700,-.058),(-.115,1.692,-.052),(-.129,1.686,-.049)]
+    path("Headset lead follows occiput",cushion,jacket,.0024,8)
+    for angle in (2.25,3.00,3.87):
+        y=lead_height(angle)
+        bridge=[hood_point(angle,y+d,offset) for d,offset in
+                [(-.005,.0010),(-.003,.0047),(0,.0070),(.003,.0047),(.005,.0010)]]
+        path("Shaped cable retention bridge",cloth,bridge,.00135,7)
 
 
 def build_head():
@@ -323,7 +415,8 @@ def build_head():
     plate=finish("Comms inset charcoal polymer", "#3b413b",.69,surface="polymer")
     mic=finish("Comms black foam", "#2e342d",.98,surface="cloth")
     helmet(shell,cover,edging,worn,latch,screws,backing,stitch_thread)
-    hood_lining(backing)
+    nape=finish("Matte jersey balaclava backing", "#414740",.94,surface="cloth")
+    build_hood(nape,hem,thread)
     face_wrap(front,hem,edging,thread)
     eye_shield(gasket,rim,lens,backing,screws,worn)
     communications(pad,module,plate,screws,backing,mic)

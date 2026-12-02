@@ -6,6 +6,7 @@ import bpy
 from mathutils import Vector
 
 from materials import finish
+from garment_fit import ANKLE_CUFF, SLEEVE_YOKE, sleeve_seams
 
 
 def point(x, y, z):
@@ -16,27 +17,30 @@ def aim(obj, target):
     obj.rotation_euler = (target - obj.location).to_track_quat("-Z", "Y").to_euler()
 
 
-def anatomical_tube(name, rings, surface, phase=0):
-    segments = 40
+def anatomical_tube(name, rings, surface, phase=0, armhole=None):
+    segments = len(armhole) if armhole else 40
     vertices, faces = [], []
-    for row, (center, width, depth, folds) in enumerate(rings):
+    for row, (center,width,depth,folds,*mount) in enumerate(rings):
         earlier = rings[max(0, row - 1)][0]
         later = rings[min(len(rings) - 1, row + 1)][0]
         axis = (later - earlier).normalized()
         side = axis.cross(Vector((0, 1, 0))).normalized()
-        forward = side.cross(axis)
+        forward = axis.cross(side) if armhole else side.cross(axis)
         for index in range(segments):
             angle = index * 2 * pi / segments
             wrinkle = folds * (sin(3 * angle + row * .65 + phase) + .45 * sin(6 * angle - row * 1.4))
-            vertices.append(center + side * cos(angle) * width * (1 + wrinkle)
-                            + forward * sin(angle) * depth * (1 + wrinkle)
-                            + axis * (wrinkle * width * .27))
+            vertex = (center + side*cos(angle)*width*(1+wrinkle) +
+                      forward*sin(angle)*depth*(1+wrinkle) + axis*(wrinkle*width*.27))
+            if mount and mount[0]:
+                vertex=vertex.lerp(armhole[index],mount[0])
+            vertices.append(vertex)
             if row + 1 < len(rings):
                 a = row * segments + index
                 b = row * segments + (index + 1) % segments
                 faces.append((a, a + segments, b + segments, b))
-    faces.extend((tuple(range(segments - 1, -1, -1)),
-                  tuple((len(rings) - 1) * segments + i for i in range(segments))))
+    if not armhole:
+        faces.append(tuple(range(segments-1,-1,-1)))
+    faces.append(tuple((len(rings)-1)*segments+i for i in range(segments)))
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(vertices, [], faces)
     mesh.update()
@@ -105,14 +109,27 @@ def trousers(surface):
             (.128,.529,.023,.082,.077,.056),(.128,.476,.020,.078,.075,.038),
             (.134,.418,.011,.075,.074,.060),(.137,.366,.004,.074,.073,.049),
             (.142,.307,-.001,.065,.065,.040),(.147,.265,-.006,.059,.056,.064),
-            (.150,.210,-.008,.055,.053,.054),(.151,.186,-.008,.053,.048,.047),
-            (.151,.160,-.007,.045,.045,.019),
         ]):
             ring=list(range(len(vertices),len(vertices)+segments))
             for i in range(segments):
                 angle=i*2*pi/segments
                 wrinkle=fold*(sin(angle*2+row*.84+side)+.53*sin(5*angle-row*.55))
                 vertices.append(point(side*(x+sin(angle)*w*(1+wrinkle)),y+wrinkle*.025,z+cos(angle)*d*(1+wrinkle)))
+            join(previous,ring)
+            previous=ring
+        yaw=-side*.11
+        for row,(height,width,depth,fold,fore_aft) in enumerate(ANKLE_CUFF):
+            ring=list(range(len(vertices),len(vertices)+segments))
+            blend=max(0,min(1,(height-.151)/.054))
+            for i in range(segments):
+                a=i*2*pi/segments
+                s,c=sin(a),cos(a)
+                wrinkle=fold*(sin(a*2+row*1.8+side)+.46*sin(a*5-row*1.44))
+                x=side*s*width*(1+wrinkle*1.24)
+                z=c*depth*(1+wrinkle*1.24)+fore_aft
+                raised=blend*(max(0,c)*.005+max(0,-c)*.003-s*s*.003)
+                vertices.append(point(side*.15+x*cos(yaw)+z*sin(yaw),
+                                      .015+height+raised+width*wrinkle,z*cos(yaw)-x*sin(yaw)))
             join(previous,ring)
             previous=ring
     mesh=bpy.data.meshes.new("Continuous articulated trouser fitting")
@@ -138,12 +155,12 @@ def build_studio(uniform_folder):
     apply_images(uniform,uniform_folder / "uniform.png",uniform_folder / "uniform-normal.png")
     glove=finish("Glove grain", "#3a3f3a", .88, surface="leather")
     trousers(uniform)
+    openings=sleeve_seams()
     for side in [-1,1]:
         sign = "L" if side < 0 else "R"
-        sleeve = [(point(side*x,y,z),w,d,f) for x,y,z,w,d,f in [
-            (.160,1.444,-.01,.029,.030,.018),(.186,1.432,-.011,.050,.052,.024),
-            (.217,1.421,-.012,.062,.059,.036),(.246,1.403,-.013,.070,.068,.031),
-            (.261,1.368,-.013,.074,.070,.041),(.283,1.287,-.006,.064,.060,.032),
+        shoulder,elbow=point(side*.216,1.43,.006),point(side*.309,1.22,.012)
+        sleeve=[(shoulder.lerp(elbow,t),w,d,.025+.018*t,pin) for t,w,d,pin in SLEEVE_YOKE]
+        sleeve += [(point(side*x,y,z),w,d,f) for x,y,z,w,d,f in [
             (.309,1.220,.012,.058,.055,.060),(.315,1.169,.033,.056,.053,.051),
             (.328,1.119,.052,.050,.048,.044),(.344,1.061,.081,.043,.040,.043),
             (.350,1.009,.106,.034,.032,.036),(.352,.991,.111,.029,.026,.022),
@@ -153,7 +170,8 @@ def build_studio(uniform_folder):
             (.354,.949,.132,.035,.024,.018),(.355,.917,.140,.033,.019,.013),
             (.355,.907,.141,.027,.016,.010),
         ]]
-        anatomical_tube("Fitted sleeve " + sign,sleeve,uniform,side*.73)
+        armhole=[point(*sample) for sample in openings["negative" if side<0 else "positive"]]
+        anatomical_tube("Sleeve sewn into jacket " + sign,sleeve,uniform,side*.73,armhole)
         anatomical_tube("Glove palm " + sign,palm,glove)
         for digit in range(4):
             x = .332+digit*.015

@@ -6,6 +6,7 @@ import bpy
 from mathutils import Vector
 
 from materials import finish
+from knees import build_knee
 
 TAU = 2 * math.pi
 
@@ -108,9 +109,9 @@ def pad(name, center, sides, radii, material, turn=0):
 
 
 UPPER = [
-    (.181, .050, .052, -.052, 0),
-    (.176, .056, .058, -.058, 0),
-    (.158, .056, .062, -.058, 0),
+    (.180, .051, .052, -.052, 0),
+    (.172, .055, .056, -.057, 0),
+    (.158, .056, .061, -.058, 0),
     (.137, .054, .069, -.059, .10),
     (.116, .052, .079, -.060, .25),
     (.095, .052, .094, -.063, .42),
@@ -140,6 +141,14 @@ def ease(value):
     return t * t * (3 - 2 * t)
 
 
+def collar_height(angle, side):
+    front, across = math.cos(angle), math.sin(angle)
+    tongue = .010 * max(front, 0)**4
+    heel = .0048 * max(-front, 0)**3
+    ankle = (.0070 + .0013 * across * side) * abs(across)**1.9
+    return UPPER[0][0] + tongue + heel - ankle
+
+
 def boot_point(section, angle, side, puff=0):
     height, width, toe, heel, foot = section
     forward, lateral = math.cos(angle), math.sin(angle)
@@ -151,7 +160,67 @@ def boot_point(section, angle, side, puff=0):
     profile = interp(forward, math.copysign(abs(forward)**.77, forward), foot)
     z = (toe + heel) * .5 + (toe - heel) * .5 * profile + puff * forward
     toes = foot * .0047 * ease((forward - .45) / .50)
-    return x, height + toes, z
+    raised_edge = (collar_height(angle, side) - UPPER[0][0]) * ease((height - .137) / .043)
+    return x, height + toes + raised_edge, z
+
+
+# The bound edge curls over a closed, padded cross section. The inside ends under
+# the trouser cuff so the darker facing remains visible between cloth and leather.
+COLLAR_BINDING = [
+    (-.020, .0565, .0615), (-.016, .0576, .0617), (-.010, .0582, .0607),
+    (-.0045, .0573, .0589), (-.0005, .0552, .0566), (.0024, .0529, .0542),
+    (.0037, .0501, .0513), (.0033, .0478, .0492), (.0020, .0462, .0475),
+    (-.0012, .0453, .0465),
+]
+COLLAR_FACING = [
+    COLLAR_BINDING[-1], (-.0065, .0451, .0462), (-.014, .0446, .0459), (-.025, .0434, .0445),
+]
+
+
+def collar_point(angle, section, side):
+    drop, width, depth = section
+    front, across = math.cos(angle), math.sin(angle)
+    # The thin side wrinkles end in the rolled rim, leaving its opening smooth.
+    pinch = .0009 * math.sin(angle * 4 + side * .47) * ease(-drop / .012)
+    return (
+        across * (width + pinch),
+        collar_height(angle, side) + drop,
+        front * (depth + pinch),
+    )
+
+
+def rim_stitches(name, side, section, material):
+    points, quads = [], []
+    for index in range(32):
+        start, end = [(index + f) * TAU / 32 for f in (.17, .66)]
+        a, b = [Vector(collar_point(angle, section, side)) for angle in (start, end)]
+        angle = (start + end) / 2
+        outward = Vector((math.sin(angle), .2, math.cos(angle))).normalized()
+        flank = (b - a).normalized().cross(outward)
+        offset = len(points)
+        for p in (a, b):
+            for phase in (0, TAU * .25, TAU * .5, TAU * .75):
+                points.append(p + .00043 * (outward * math.cos(phase) + flank * math.sin(phase)))
+        for edge in range(4):
+            nxt = (edge + 1) % 4
+            quads.append((offset + edge, offset + nxt, offset + nxt + 4, offset + edge + 4))
+    return mesh(name, points, quads, material)
+
+
+def add_boot_collar(name, side, reinforcement, lining, stitch):
+    def loft(profile):
+        return lambda u, v: collar_point((u - .5) * TAU, sample_sections(profile, v), side)
+
+    # Rows rise on the leather side and turn inwards under the padded top edge.
+    rolled = grid(name + " inward-rolled padded leather collar", loft(COLLAR_BINDING),
+                  reinforcement, 48, 18, uv_scale=(2.1, .88))
+    facing = grid(name + " woven interior ankle facing", loft(COLLAR_FACING),
+                  lining, 48, 7, uv_scale=(2.4, .62))
+    seam = rim_stitches(name + " stitched boot collar welt", side, (-.0108,.0585,.0610), stitch)
+    edge = curve(name + " inset top binding seam", [
+        collar_point(i * TAU / 40, (.0025, .0538, .0551), side) for i in range(41)
+    ], .00068, reinforcement, resolution=2)
+    return [rolled, facing, seam, edge]
 
 
 def add_boot(name, side, material):
@@ -209,21 +278,49 @@ def add_boot(name, side, material):
             b = quarter((i + .79) / stitch_count, .86)
             add(curve(name + " quarter stitching", [a, b], .00030, stitch, False))
 
-    heel = lambda u, v: boot_point(sample_sections(UPPER, interp(.33+.22*abs(u-.5), .99, v)),
-                                  math.pi + (u - .5) * 1.64, side, .004)
+    heel = lambda u, v: boot_point(sample_sections(UPPER, interp(.27+.28*abs(u-.5), .99, v)),
+                                   math.pi + (u - .5) * 1.64, side, .0036)
     add(grid(name + " heel counter", heel, reinforcement, 20, 10, True))
-    add(curve(name + " stitched heel top", [heel(i / 10, .03) for i in range(11)], .0011, stitch))
-    collar = lambda u, v: boot_point(sample_sections(UPPER, interp(.025, .157, v)),
-                                    (u - .5) * TAU, side, .0036 * math.sin(v*math.pi))
-    add(grid(name + " padded collar", collar, reinforcement, 36, 5, True))
-    add(curve(name + " pull tab", [(-.011,.144,-.062),(-.011,.174,-.065),(0,.181,-.066),
-                                    (.011,.173,-.065),(.011,.144,-.062)], .0031, woven))
+    add(curve(name + " stitched heel top", [heel(i / 14, .026) for i in range(15)], .00078, stitch))
+    result.extend(add_boot_collar(name, side, reinforcement, woven, stitch))
+
+    def achilles(u, v):
+        angle = math.pi + (u - .5) * (.67 + .35 * v)
+        x, y, z = boot_point(sample_sections(UPPER, interp(.123,.342,v)), angle, side,
+                             .0021 + .0030 * math.sin(math.pi * u) * math.sin(math.pi * v))
+        return x, y - .0050 * abs(u - .5) * (1 - v), z
+
+    add(grid(name + " padded heel panel", achilles, woven, 16, 12, True))
+    for edge in (.075, .925):
+        add(curve(name + " sewn Achilles panel binding", [achilles(edge,i / 9) for i in range(10)],
+                  .00078, reinforcement, resolution=2))
+
+    pull = [(.145,-.062),(.163,-.069),(.178,-.074),(.189,-.073),
+            (.193,-.068),(.191,-.063),(.181,-.062),(.164,-.063)]
+
+    def pull_tab(u,v):
+        y, z = sample_sections(pull,v)
+        curve_width = .0084 * (1 - .13 * math.sin(v * math.pi))
+        return (u - .5) * 2 * curve_width, y, z - .0009 * math.sin(math.pi * u)
+
+    add(grid(name + " woven rear pull loop", pull_tab, woven, 8, 17, True))
+    for edge in (.06,.94):
+        add(curve(name + " pull loop selvage", [pull_tab(edge,i/13) for i in range(14)],
+                  .00048, reinforcement, resolution=2))
 
     def tongue(u, v):
-        return boot_point(sample_sections(UPPER, interp(.05,.69,v)), (u - .5) * .95, side,
-                          .0030 + .0070 * math.sin(math.pi * u))
+        crown = math.sin(math.pi * u)
+        x, y, z = boot_point(sample_sections(UPPER, interp(.009,.69,v)),
+                             (u - .5) * (1.01 - .10 * v), side,
+                             .0028 + .0063 * crown)
+        return x, y + (.0026 + .0027 * crown) * (1 - v)**9, z
 
-    add(grid(name + " padded lace tongue", tongue, woven, 12, 15, True))
+    add(grid(name + " raised gusseted lace tongue", tongue, woven, 18, 20, True))
+    for edge in (.06,.94):
+        add(curve(name + " turned tongue edging", [tongue(edge,i/14) for i in range(15)],
+                  .00123, reinforcement, resolution=2))
+    add(curve(name + " padded tongue lip", [tongue(i / 18, .016) for i in range(19)],
+              .00140, woven, resolution=2))
     anchors = []
     for sign in (-1, 1):
         def eyelet_strip(u, v):
@@ -261,52 +358,6 @@ def add_boot(name, side, material):
         for sign in (-1, 1):
             add(pad(name + " outsole grip", (sign*width*.23,-.011,z),
                     (width*.43,.009,.014), .0017, rubber, sign*.26))
-    return result
-
-
-def add_knee(name, side, material):
-    def contour(theta, radius, panel=False):
-        sn, cs = math.sin(theta), math.cos(theta)
-        x = .063 * math.copysign(abs(sn)**.76, sn) * (1 - .22*max(cs,0)) * radius
-        y = .078 * math.copysign(abs(cs)**.83, cs) * radius
-        if panel:
-            x *= .84
-            y *= .83
-        return x + side*.005*y/.078, y
-
-    def cushion(u, v):
-        x,y = contour(u*TAU, v)
-        z = .007 + .014 * (1-v*v) + .002 * math.sin(u*TAU*3) * v**3
-        return x,y,z
-
-    def molded(u, v):
-        x,y = contour(u*TAU, v, True)
-        lip = .003 * math.exp(-((v-.84)/.065)**2)
-        return x, y-.001, .016 + .021*(1-v**1.8) + lip - .005*(y/.078)**2
-
-    pad_mesh = grid(name + " compressible knee support", cushion, material["woven"], 32, 10)
-    shell = grid(name + " molded polymer cup", molded, material["shell"], 32, 11)
-    result = [pad_mesh, shell]
-    result.append(curve(name + " bound cushion edge", [cushion(i/28,.955) for i in range(29)], .0015, material["thread"]))
-    result.append(curve(name + " swept mold line", [molded(i/28,.964) for i in range(29)], .0012, material["rubber"]))
-    for radius, angle in ((.77,.18),(.78,.42),(.80,.67),(.79,.9)):
-        x,y,z=molded(angle,radius)
-        result.extend([
-            pad(name + " recessed nylon anchor", (x,y,z-.001), (.013,.012,.004), .003, material["rubber"]),
-            pad(name + " low-profile rivet", (x,y,z+.002), (.004,.004,.002), .001, material["hardware"]),
-        ])
-    for sign in (-1, 1):
-        for height, angle in ((.038,.87),(-.041,.98)):
-            def tab(u,v):
-                arc=interp(angle,2.06,u)
-                return sign*.078*math.sin(arc), height+(v-.5)*.021-.007*u, .064*math.cos(arc)-.043
-            result.append(grid(name + " folded knee retainer",tab,material["strap"],14,3,reverse=sign<0))
-            for edge in (.12,.88):
-                result.append(curve(name + " knee retainer selvage",[tab(i/10,edge) for i in range(11)],
-                                    .0009,material["thread"],resolution=2))
-            x,y,z=tab(.37,.5)
-            result.append(pad(name + " guard side ladderlock",(x,y,z),(.012,.024,.032),.003,
-                              material["rubber"],sign*.16))
     return result
 
 
@@ -456,7 +507,7 @@ def build_legs():
     slots = {}
     for side,name in [(-1,"l"),(1,"r")]:
         slots["boot_"+name] = add_boot("Boot "+name.upper(),side,material)
-        slots["knee_"+name] = add_knee("Knee "+name.upper(),side,material)
+        slots["knee_"+name] = build_knee("Knee "+name.upper(),side,material)
         if side < 0:
             slots["cargo_"+name] = add_field_case("Field kit",side,material)
         else:
